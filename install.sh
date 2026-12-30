@@ -125,12 +125,12 @@ if [[ -z "$TARBALL_PATH" ]]; then
   MANIFEST_URL="${DEFAULT_BASE_URL%/}/releases/manifest.json"
   echo "-> Downloading HomeLab from ${ARCHIVE_URL} ..."
   if ! curl -fsSL "$ARCHIVE_URL" -o "$TMP_ARCHIVE"; then
-    ARCHIVE_URL="https://github.com/jncmyl/homelab/releases/latest/download/homelab.tar.gz"
-    MANIFEST_URL="https://github.com/jncmyl/homelab/releases/latest/download/manifest.json"
-    echo "-> Primary URL unavailable; falling back to GitHub Releases (${ARCHIVE_URL}) ..."
+    ARCHIVE_URL="https://api.github.com/repos/jncmyl/homelab/tarball"
+    MANIFEST_URL=""
+    echo "-> Primary URL unavailable; falling back to GitHub archive (${ARCHIVE_URL}) ..."
     curl -fsSL "$ARCHIVE_URL" -o "$TMP_ARCHIVE"
   fi
-  if curl -fsSL "$MANIFEST_URL" -o "$TMP_MANIFEST" 2>/dev/null; then
+  if [[ -n "$MANIFEST_URL" ]] && curl -fsSL "$MANIFEST_URL" -o "$TMP_MANIFEST" 2>/dev/null; then
     EXPECTED_SHA="$(node -e "try{const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const s=String(m.sha256||'').toLowerCase();if(/^[0-9a-f]{64}$/.test(s))process.stdout.write(s);}catch{}" "$TMP_MANIFEST")"
     if [[ -n "$EXPECTED_SHA" ]]; then
       ACTUAL_SHA="$(node -e "const c=require('crypto'),f=require('fs');process.stdout.write(c.createHash('sha256').update(f.readFileSync(process.argv[1])).digest('hex'));" "$TMP_ARCHIVE")"
@@ -174,7 +174,13 @@ fi
 
 mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 mkdir -p "${STORAGE_ROOT}"/{media,documents,downloads,backups,appdata,isos}
-tar -xzf "$TARBALL_PATH" -C "$INSTALL_DIR"
+TAR_OPTS=()
+if ! tar -tzf "$TARBALL_PATH" 2>/dev/null | grep -qE '^(\./)?package\.json$'; then
+  if tar -tzf "$TARBALL_PATH" 2>/dev/null | grep -qE '^[^/]+/package\.json$'; then
+    TAR_OPTS=(--strip-components=1)
+  fi
+fi
+tar -xzf "$TARBALL_PATH" ${TAR_OPTS[@]+"${TAR_OPTS[@]}"} -C "$INSTALL_DIR"
 chmod +x "${INSTALL_DIR}/install.sh" "${INSTALL_DIR}/update.sh" "${INSTALL_DIR}/uninstall.sh" 2>/dev/null || true
 
 chown -R root:root "$INSTALL_DIR"

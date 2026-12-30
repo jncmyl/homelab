@@ -33,14 +33,14 @@ No cloud account or external database is required when self-hosted on Linux. All
 Run on Ubuntu, Debian, Fedora, Arch, or Raspberry Pi OS:
 
 ```bash
-curl -fsSL https://github.com/jncmyl/homelab/releases/latest/download/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/jncmyl/homelab/HEAD/install.sh | sudo bash
 ```
 
 Optional flags (`-s -- ...`):
 
 ```bash
-curl -fsSL https://github.com/jncmyl/homelab/releases/latest/download/install.sh | sudo bash -s -- --port 80
-curl -fsSL https://github.com/jncmyl/homelab/releases/latest/download/install.sh | sudo bash -s -- --port 8080 --storage /srv/homelab
+curl -fsSL https://raw.githubusercontent.com/jncmyl/homelab/HEAD/install.sh | sudo bash -s -- --port 80
+curl -fsSL https://raw.githubusercontent.com/jncmyl/homelab/HEAD/install.sh | sudo bash -s -- --port 8080 --storage /srv/homelab
 ```
 
 Hosted preview mirror (if GitHub is unreachable):
@@ -53,16 +53,16 @@ curl -fsSL https://casaos-clone-129477811930.us-east1.run.app/install.sh | sudo 
 
 ## Offline Install (from GitHub Releases)
 
-Download `homelab.tar.gz` and `install.sh` from [GitHub Releases](https://github.com/jncmyl/homelab/releases/latest), then run:
+Download **Source code (tar.gz)** from [GitHub Releases](https://github.com/jncmyl/homelab/releases/latest) (`homelab-1.2.8.tar.gz`), extract `install.sh` (or download it separately), then run (`install.sh` automatically strips GitHub's top-level folder):
 
 ```bash
-sudo bash install.sh --tarball ./homelab.tar.gz
+sudo bash install.sh --tarball ./homelab-1.2.8.tar.gz
 ```
 
 Or run directly without systemd (pass `HOMELAB_NO_AUTH=1` only if you want to skip login locally):
 
 ```bash
-tar -xzf homelab.tar.gz -C homelab && cd homelab
+mkdir -p homelab && tar -xzf homelab-1.2.8.tar.gz --strip-components=1 -C homelab && cd homelab
 npm start
 # Open http://localhost:8080
 ```
@@ -82,9 +82,9 @@ sudo homelab-update --disable-auto   # Turn off automatic updates
 sudo homelab-update --rollback       # Instant rollback to previous version
 
 # One-line remote update (works even on older installs):
-curl -fsSL https://github.com/jncmyl/homelab/releases/latest/download/update.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/jncmyl/homelab/HEAD/update.sh | sudo bash
 
-# Offline update from GitHub Releases tarball:
+# Offline update from GitHub archive or tarball:
 sudo homelab-update --tarball ./homelab.tar.gz
 
 # Publishing a new release from source:
