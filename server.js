@@ -1133,7 +1133,11 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'PATCH' && pathname === '/api/settings') {
       const body = await readJsonBody(req);
       const s = loadState();
-      if (body.hostname) s.settings.hostname = String(body.hostname).trim().slice(0, 64) || 'homelab';
+      if (body.hostname) {
+        s.settings.hostname = String(body.hostname).trim().slice(0, 64) || 'homelab';
+        const localNode = (s.nodes || []).find((n) => n.isLocal);
+        if (localNode) localNode.hostname = s.settings.hostname;
+      }
       if (body.backdrop) s.settings.backdrop = String(body.backdrop).slice(0, 64);
       if (body.backdropOpacity !== undefined) s.settings.backdropOpacity = Math.max(0.05, Math.min(1.0, Number(body.backdropOpacity)));
       if (['google', 'duckduckgo', 'brave', 'bing'].includes(body.searchEngine)) s.settings.searchEngine = body.searchEngine;
@@ -1147,6 +1151,89 @@ const server = http.createServer(async (req, res) => {
       }
       saveState(s);
       return sendJson(res, 200, s.settings);
+    }
+
+    // Cluster Nodes CRUD
+    if (req.method === 'GET' && pathname === '/api/nodes') {
+      const s = loadState();
+      return sendJson(res, 200, { nodes: s.nodes || [] });
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes') {
+      const body = await readJsonBody(req);
+      const name = String(body.name || '').trim().slice(0, 48);
+      if (!name) return sendJson(res, 400, { error: 'Node name is required.' });
+      const s = loadState();
+      if (!Array.isArray(s.nodes)) s.nodes = [];
+      const rawHost = String(body.hostname || name)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48) || 'node';
+      const node = {
+        id: makeId('node'),
+        name,
+        hostname: rawHost,
+        hardware: String(body.hardware || 'Linux Host').trim().slice(0, 80) || 'Linux Host',
+        ip: String(body.ip || '').trim().slice(0, 45),
+        status: body.status === 'offline' ? 'offline' : 'online',
+        isLocal: false,
+      };
+      s.nodes.push(node);
+      addLog('success', 'cluster', `Added cluster node "${node.name}" (${node.ip || node.hostname}).`);
+      saveState(s);
+      return sendJson(res, 201, node);
+    }
+    const nodeMatch = pathname.match(/^\/api\/nodes\/([^/]+)$/);
+    if (nodeMatch) {
+      const s = loadState();
+      if (!Array.isArray(s.nodes)) s.nodes = [];
+      const node = s.nodes.find((n) => n.id === nodeMatch[1]);
+      if (!node) return sendJson(res, 404, { error: 'Node not found.' });
+      if (req.method === 'PATCH') {
+        const body = await readJsonBody(req);
+        if (body.name !== undefined) {
+          const clean = String(body.name).trim().slice(0, 48);
+          if (!clean) return sendJson(res, 400, { error: 'Node name cannot be empty.' });
+          node.name = clean;
+        }
+        if (body.hostname !== undefined) {
+          const rawHost = String(body.hostname)
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48);
+          if (rawHost) node.hostname = rawHost;
+        }
+        if (body.hardware !== undefined) node.hardware = String(body.hardware).trim().slice(0, 80) || 'Linux Host';
+        if (body.ip !== undefined) node.ip = String(body.ip).trim().slice(0, 45);
+        if (body.status === 'online' || body.status === 'offline') node.status = body.status;
+        addLog('info', 'cluster', `Updated node "${node.name}" (${node.status}).`);
+        saveState(s);
+        return sendJson(res, 200, node);
+      }
+      if (req.method === 'DELETE') {
+        if (s.nodes.length <= 1) {
+          return sendJson(res, 400, { error: 'At least one node is required.' });
+        }
+        if (node.isLocal && s.settings.safeMode !== false) {
+          return sendJson(res, 403, { error: 'Safe Mode: cannot remove the local primary node.' });
+        }
+        createSnapshot(`Before removing node "${node.name}"`);
+        s.nodes = s.nodes.filter((n) => n.id !== node.id);
+        const fallbackNode = s.nodes.find((n) => n.isLocal) || s.nodes[0];
+        let reassigned = 0;
+        for (const app of s.installedApps || []) {
+          if (app.nodeId === node.id) {
+            app.nodeId = fallbackNode.id;
+            reassigned += 1;
+          }
+        }
+        addLog('warning', 'cluster', `Removed node "${node.name}"${reassigned ? ` (${reassigned} app${reassigned === 1 ? '' : 's'} moved to ${fallbackNode.name})` : ''}.`);
+        saveState(s);
+        return sendJson(res, 200, { deleted: node.id, reassignedTo: fallbackNode.id, reassigned });
+      }
     }
 
     // Recovery Snapshots
@@ -1201,6 +1288,7 @@ const server = http.createServer(async (req, res) => {
         },
         mergePools: Array.isArray(body.mergePools) ? body.mergePools : [],
         remoteShares: Array.isArray(body.remoteShares) ? body.remoteShares : [],
+        nodes: Array.isArray(body.nodes) && body.nodes.length ? body.nodes : loadState().nodes,
         disks: body.disks,
         shares: body.shares,
         installedApps: Array.isArray(body.installedApps) ? body.installedApps : [],
@@ -1667,8 +1755,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const s = loadState();
       const now = Date.now();
+      const nodesList = Array.isArray(s.nodes) ? s.nodes : [];
+      const defaultNode = nodesList.find((n) => n.isLocal) || nodesList[0] || null;
+      const requestedNode = body.nodeId ? nodesList.find((n) => n.id === String(body.nodeId)) : null;
+      const nodeId = requestedNode ? requestedNode.id : (defaultNode ? defaultNode.id : 'node_primary');
       const requestedPort = Math.max(1, Math.min(65535, Math.round(Number(body.hostPort) || 8080)));
-      const portCheck = findNextFreePort(requestedPort);
+      const portCheck = findNextFreePort(requestedPort, null, nodeId);
       if (portCheck.conflict && !body.forcePort) {
         return sendJson(res, 409, {
           error: `Port ${requestedPort} is already used by ${portCheck.conflictingAppName}.`,
@@ -1691,6 +1783,7 @@ const server = http.createServer(async (req, res) => {
       const app = {
         id,
         catalogId: String(body.catalogId || 'custom').slice(0, 60),
+        nodeId,
         name: cleanName,
         containerName: stackSlug,
         stackSlug,
@@ -1763,9 +1856,16 @@ const server = http.createServer(async (req, res) => {
       if (!app) return sendJson(res, 404, { error: 'App not found.' });
       if (req.method === 'PATCH') {
         const body = await readJsonBody(req);
+        const nodesList = Array.isArray(s.nodes) ? s.nodes : [];
+        let targetNodeId = app.nodeId;
+        if (body.nodeId !== undefined) {
+          const foundNode = nodesList.find((n) => n.id === String(body.nodeId));
+          if (!foundNode) return sendJson(res, 400, { error: 'Selected node not found.' });
+          targetNodeId = foundNode.id;
+        }
         if (body.hostPort !== undefined) {
           const requestedPort = Math.max(1, Math.min(65535, Math.round(Number(body.hostPort))));
-          const check = findNextFreePort(requestedPort, app.id);
+          const check = findNextFreePort(requestedPort, app.id, targetNodeId);
           if (check.conflict && !body.forcePort) {
             return sendJson(res, 409, {
               error: `Port ${requestedPort} is already used by ${check.conflictingAppName}.`,
@@ -1775,6 +1875,7 @@ const server = http.createServer(async (req, res) => {
           }
           app.hostPort = requestedPort;
         }
+        if (targetNodeId) app.nodeId = targetNodeId;
         if (['running', 'stopped', 'restarting'].includes(body.status)) {
           app.status = body.status;
           await controlHostContainer(app.containerName || app.name, body.status === 'stopped' ? 'stop' : body.status === 'restarting' ? 'restart' : 'start');

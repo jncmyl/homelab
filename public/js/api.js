@@ -41,6 +41,10 @@ export const api = {
 
   // Settings & Recovery
   updateSettings: (body) => request('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  listNodes: () => request('/api/nodes'),
+  addNode: (body) => request('/api/nodes', { method: 'POST', body: JSON.stringify(body) }),
+  updateNode: (id, body) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteNode: (id) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   importBackup: (body) => request('/api/backup/import', { method: 'POST', body: JSON.stringify(body) }),
   listSnapshots: () => request('/api/snapshots'),
   createSnapshot: (label) => request('/api/snapshots', { method: 'POST', body: JSON.stringify({ label }) }),

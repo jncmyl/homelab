@@ -163,6 +163,7 @@ const state = {
   },
   mergePools: [],
   remoteShares: [],
+  nodes: [],
   disks: [],
   shares: [],
   installedApps: [],
@@ -177,6 +178,7 @@ const state = {
   updates: null,
   checkingUpdates: false,
   overviewFilter: '',
+  selectedNodeId: 'all',
   showForgotHint: false,
   showPowerResetPw: false,
   selectedIface: 'eth0',
@@ -413,6 +415,7 @@ async function refreshState(rerender = true) {
       },
       mergePools: Array.isArray(data.mergePools) ? data.mergePools : [],
       remoteShares: Array.isArray(data.remoteShares) ? data.remoteShares : [],
+      nodes: Array.isArray(data.nodes) ? data.nodes : [],
       disks: data.disks,
       shares: data.shares,
       installedApps: data.installedApps,
@@ -426,6 +429,9 @@ async function refreshState(rerender = true) {
       dockerAvailable: data.dockerAvailable,
       hostInfo: data.hostInfo || state.hostInfo,
     });
+    if (state.selectedNodeId !== 'all' && (state.nodes.length <= 1 || !state.nodes.some((n) => n.id === state.selectedNodeId))) {
+      state.selectedNodeId = 'all';
+    }
     applyBackdrop();
     if (rerender) renderAll();
   } catch (err) {
@@ -462,12 +468,13 @@ function setRing(id, pct, baseColor = '#0EA5E9') {
 }
 
 function applyAppsDensity(tileCount) {
-  const grid = document.getElementById('overview-apps-grid');
-  if (!grid) return;
+  const grids = document.querySelectorAll('#overview-apps-groups .density-grid');
+  if (!grids.length) return;
   const vw = window.innerWidth || 1440;
   const scale = vw >= 3000 ? 1.15 : vw >= 2200 ? 1.06 : 1.0;
   const base = tileCount <= 8 ? 162 : tileCount <= 16 ? 150 : 140;
-  grid.style.setProperty('--tile-min', `${Math.round(base * scale)}px`);
+  const val = `${Math.round(base * scale)}px`;
+  grids.forEach((g) => g.style.setProperty('--tile-min', val));
 }
 
 async function loadBreakdown() {
@@ -845,10 +852,26 @@ function renderView() {
   }
 }
 
-function getAppLaunchUrl(port, webUiPath = '/') {
+function isMultiNode() {
+  return (state.nodes || []).length > 1;
+}
+
+function getLocalNode() {
+  return (state.nodes || []).find((n) => n.isLocal) || (state.nodes || [])[0] || null;
+}
+
+function getNodeById(nodeId) {
+  if (!nodeId) return getLocalNode();
+  return (state.nodes || []).find((n) => n.id === nodeId) || getLocalNode();
+}
+
+function getAppLaunchUrl(port, webUiPath = '/', nodeId = null) {
   const p = Number(port);
   if (!Number.isInteger(p) || p < 1 || p > 65535) return '';
-  const host = window.location.hostname || `${state.settings.hostname}.local`;
+  const node = nodeId ? getNodeById(nodeId) : null;
+  const host = (node && !node.isLocal && node.ip)
+    ? String(node.ip).trim()
+    : (window.location.hostname || `${state.settings.hostname}.local`);
   const rawPath = String(webUiPath || '/').trim();
   const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
   return `http://${host}:${p}${safePath}`;
@@ -861,34 +884,43 @@ function matchCatalogStyle(name, image) {
     return keys.some((k) => k.length >= 3 && hay.includes(String(k).toLowerCase()));
   });
   return match
-    ? { iconKey: match.iconKey, accentColor: match.accentColor }
-    : { iconKey: 'docker', accentColor: '#0EA5E9' };
+    ? { iconKey: match.iconKey, accentColor: match.accentColor, category: match.category || 'Containers' }
+    : { iconKey: 'docker', accentColor: '#0EA5E9', category: 'Containers' };
 }
 
 function getOverviewHostContainers(q = '') {
   if (state.hostInfo.isCloudPreview || !state.dockerAvailable) return [];
+  const localNode = getLocalNode();
+  if (state.selectedNodeId !== 'all' && localNode && state.selectedNodeId !== localNode.id) return [];
   const managedPorts = new Set(
-    state.installedApps.filter((a) => a.status === 'running' && a.hostPort).map((a) => Number(a.hostPort))
+    state.installedApps
+      .filter((a) => a.status === 'running' && a.hostPort && (!localNode || getNodeById(a.nodeId)?.id === localNode.id))
+      .map((a) => Number(a.hostPort))
   );
   return (state.dockerContainers || []).filter((c) => {
     if (!c.webPort || managedPorts.has(Number(c.webPort))) return false;
     if (!q) return true;
     return (c.name || '').toLowerCase().includes(q)
       || (c.image || '').toLowerCase().includes(q)
-      || (c.composeProject || '').toLowerCase().includes(q);
+      || (c.composeProject || '').toLowerCase().includes(q)
+      || (localNode && (localNode.name.toLowerCase().includes(q) || (localNode.ip || '').toLowerCase().includes(q)));
   });
 }
 
 function hostDockerCardHtml(c) {
   const running = c.state === 'running';
   const { iconKey, accentColor } = matchCatalogStyle(c.name, c.image);
-  const launchUrl = running ? getAppLaunchUrl(c.webPort, '/') : '';
+  const localNode = getLocalNode();
+  const launchUrl = running ? getAppLaunchUrl(c.webPort, '/', localNode?.id) : '';
   const label = c.name.replace(/^[0-9a-f]{12}_/, '');
+  const sub = isMultiNode() && localNode
+    ? `<span class="tile-node-badge">${escapeHtml(localNode.name)}</span> · :${c.webPort}`
+    : `:${c.webPort} · Docker`;
   const inner = `
     ${appIconHtml(iconKey, accentColor, 28)}
     <div style="min-width:0">
       <div class="app-name"><span class="dot ${running ? 'running' : 'stopped'}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(label)}</span></div>
-      <div class="app-sub">:${c.webPort} · Docker</div>
+      <div class="app-sub">${sub}</div>
     </div>`;
   return `
     <div class="app-card ${running ? '' : 'stopped'}">
@@ -902,48 +934,189 @@ function hostDockerCardHtml(c) {
     </div>`;
 }
 
+function clusterNodesStripHtml() {
+  if (!isMultiNode()) return '';
+  const nodes = state.nodes || [];
+  const onlineCount = nodes.filter((n) => n.status !== 'offline').length;
+  const localNode = getLocalNode();
+  const hostCounts = !state.hostInfo.isCloudPreview && state.dockerAvailable
+    ? (state.dockerContainers || []).filter((c) => Boolean(c.webPort)).length
+    : 0;
+  const countByNode = new Map();
+  for (const n of nodes) countByNode.set(n.id, 0);
+  for (const a of state.installedApps) {
+    const nid = getNodeById(a.nodeId)?.id;
+    if (nid) countByNode.set(nid, (countByNode.get(nid) || 0) + 1);
+  }
+  if (localNode && hostCounts > 0) {
+    const managedLocal = new Set(
+      state.installedApps
+        .filter((a) => a.status === 'running' && a.hostPort && getNodeById(a.nodeId)?.id === localNode.id)
+        .map((a) => Number(a.hostPort))
+    );
+    const extraHost = (state.dockerContainers || []).filter((c) => c.webPort && !managedLocal.has(Number(c.webPort))).length;
+    countByNode.set(localNode.id, (countByNode.get(localNode.id) || 0) + extraHost);
+  }
+
+  return `
+    <section class="cc-nodes-section">
+      <div class="cc-section-head">
+        <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+          <h2 class="card-title" style="font-size:13.5px">Cluster Nodes</h2>
+          <span class="card-meta">${onlineCount}/${nodes.length} online</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+          ${state.selectedNodeId !== 'all'
+            ? `<button type="button" class="node-filter-chip" data-action="select-node" data-id="all">All Nodes ×</button>`
+            : `<span class="pill sky">All Nodes</span>`}
+          <button type="button" class="btn btn-sm" data-action="open-add-node">${navIcon('plus', 12)} Add Node</button>
+        </div>
+      </div>
+      <div class="nodes-strip">
+        ${nodes.map((n) => {
+          const online = n.status !== 'offline';
+          const count = countByNode.get(n.id) || 0;
+          const active = state.selectedNodeId === n.id;
+          return `
+            <button type="button" class="node-card ${active ? 'active' : ''} ${online ? '' : 'offline'}" data-action="select-node" data-id="${escapeHtml(n.id)}" aria-pressed="${active ? 'true' : 'false'}" title="Filter App Launcher to ${escapeHtml(n.name)}">
+              <div class="node-card-top">
+                <span class="node-card-name"><span class="dot ${online ? 'running' : 'stopped'}"></span><span>${escapeHtml(n.name)}</span></span>
+                <span class="node-count-pill">${count} ${count === 1 ? 'app' : 'apps'}</span>
+              </div>
+              <div class="node-card-hw">${escapeHtml(n.hardware || 'Linux Host')}</div>
+              <div class="node-card-foot">
+                <span>${escapeHtml(n.ip || 'DHCP')}</span>
+                <span>${n.isLocal ? 'Local · ' : ''}${escapeHtml(n.hostname || 'node')}.local</span>
+              </div>
+            </button>`;
+        }).join('')}
+      </div>
+    </section>`;
+}
+
+const CATEGORY_ORDER = [
+  'Media',
+  'Media Automation',
+  'Downloads',
+  'Smart Home',
+  'Network',
+  'Cloud',
+  'AI',
+  'AI & Automation',
+  'Security',
+  'Monitoring',
+  'Dev Tools',
+  'Productivity',
+  'Containers',
+  'Custom',
+  'Other',
+];
+
 function overviewAppsGridHtml() {
   const q = state.overviewFilter.trim().toLowerCase();
-  const filteredApps = state.installedApps.filter(
-    (a) => !q || a.name.toLowerCase().includes(q) || (a.category || '').toLowerCase().includes(q) || (a.image || '').toLowerCase().includes(q)
-  );
+  const activeNodeId = isMultiNode() ? state.selectedNodeId : 'all';
+  const filteredApps = state.installedApps.filter((a) => {
+    const node = getNodeById(a.nodeId);
+    if (activeNodeId !== 'all' && node?.id !== activeNodeId) return false;
+    if (!q) return true;
+    return a.name.toLowerCase().includes(q)
+      || (a.category || '').toLowerCase().includes(q)
+      || (a.image || '').toLowerCase().includes(q)
+      || (node && (node.name.toLowerCase().includes(q) || (node.ip || '').toLowerCase().includes(q)));
+  });
+  const hostContainers = getOverviewHostContainers(q);
   const storeSub = q ? `Search “${state.overviewFilter.trim()}” in store` : `Browse ${state.catalog.length} curated apps`;
 
-  const utilityTiles = `
-    <button type="button" class="utility-tile" data-action="browse-share" data-name="documents">
-      <div class="utility-tile-top">
-        <div class="utility-icon-well amber">${navIcon('shares', 14)}</div>
-        <div style="min-width:0">
-          <div class="app-name">Files &amp; Vault</div>
-          <div class="app-sub">Browse, upload &amp; mount shares</div>
+  const utilDefs = [
+    {
+      match: 'files vault shares browse upload mount',
+      html: `<button type="button" class="utility-tile" data-action="browse-share" data-name="documents">
+        <div class="utility-tile-top">
+          <div class="utility-icon-well amber">${navIcon('shares', 14)}</div>
+          <div style="min-width:0">
+            <div class="app-name">Files &amp; Vault</div>
+            <div class="app-sub">Browse, upload &amp; mount shares</div>
+          </div>
         </div>
-      </div>
-      <div class="app-sub">${state.shares.length} local · ${(state.remoteShares || []).length} remote mounts</div>
-    </button>
-    <button type="button" class="utility-tile" data-action="open-store-search">
-      <div class="utility-tile-top">
-        <div class="utility-icon-well sky">${navIcon('apps', 14)}</div>
-        <div style="min-width:0">
-          <div class="app-name">App Store</div>
-          <div class="app-sub">${escapeHtml(storeSub)}</div>
+        <div class="app-sub">${state.shares.length} local · ${(state.remoteShares || []).length} remote mounts</div>
+      </button>`,
+    },
+    {
+      match: 'app store catalog install packs',
+      html: `<button type="button" class="utility-tile" data-action="open-store-search">
+        <div class="utility-tile-top">
+          <div class="utility-icon-well sky">${navIcon('apps', 14)}</div>
+          <div style="min-width:0">
+            <div class="app-name">App Store</div>
+            <div class="app-sub">${escapeHtml(storeSub)}</div>
+          </div>
         </div>
-      </div>
-      <div class="app-sub">1-click packs &amp; auto port fix</div>
-    </button>
-    <button type="button" class="utility-tile" data-nav="array">
-      <div class="utility-tile-top">
-        <div class="utility-icon-well emerald">${navIcon('merge', 14)}</div>
-        <div style="min-width:0">
-          <div class="app-name">Storage &amp; Drives</div>
-          <div class="app-sub">${escapeHtml(getStorageModeInfo(state.array.storageMode).name)}</div>
+        <div class="app-sub">1-click packs &amp; auto port fix</div>
+      </button>`,
+    },
+    {
+      match: 'storage drives pools merge parity',
+      html: `<button type="button" class="utility-tile" data-nav="array">
+        <div class="utility-tile-top">
+          <div class="utility-icon-well emerald">${navIcon('merge', 14)}</div>
+          <div style="min-width:0">
+            <div class="app-name">Storage &amp; Drives</div>
+            <div class="app-sub">${escapeHtml(getStorageModeInfo(state.array.storageMode).name)}</div>
+          </div>
         </div>
-      </div>
-      <div class="app-sub">${state.disks.length} drives · ${(state.mergePools || []).length} merged pools</div>
-    </button>`;
+        <div class="app-sub">${state.disks.length} drives · ${(state.mergePools || []).length} merged pools</div>
+      </button>`,
+    },
+  ];
+  const showUtils = activeNodeId === 'all' ? utilDefs.filter((u) => !q || u.match.includes(q)) : [];
+  const utilityStrip = showUtils.length ? `<div class="utility-strip">${showUtils.map((u) => u.html).join('')}</div>` : '';
 
-  const appCards = filteredApps.map(appCardHtml).join('');
-  const hostCards = getOverviewHostContainers(q).map(hostDockerCardHtml).join('');
-  return utilityTiles + (appCards + hostCards || (q ? `<div class="empty-box" style="grid-column:1/-1;padding:20px">No installed apps match “${escapeHtml(state.overviewFilter.trim())}”. Click <strong>App Store</strong> above to search the catalog.</div>` : ''));
+  const grouped = new Map();
+  const pushItem = (catRaw, html) => {
+    const cat = String(catRaw || 'Other').trim() || 'Other';
+    if (!grouped.has(cat)) grouped.set(cat, []);
+    grouped.get(cat).push(html);
+  };
+  for (const app of filteredApps) {
+    pushItem(app.category, appCardHtml(app));
+  }
+  for (const c of hostContainers) {
+    const { category } = matchCatalogStyle(c.name, c.image);
+    pushItem(category, hostDockerCardHtml(c));
+  }
+
+  const orderedCats = Array.from(grouped.keys()).sort((a, b) => {
+    const ia = CATEGORY_ORDER.indexOf(a);
+    const ib = CATEGORY_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.localeCompare(b);
+  });
+
+  const groupsHtml = orderedCats.map((cat) => {
+    const cards = grouped.get(cat);
+    if (!cards || cards.length === 0) return '';
+    return `
+      <div class="app-cat-group">
+        <div class="app-cat-head">
+          <span class="app-cat-title">${escapeHtml(cat)}</span>
+          <span class="app-cat-count">${cards.length}</span>
+        </div>
+        <div class="apps-grid density-grid">${cards.join('')}</div>
+      </div>`;
+  }).join('');
+
+  if (!groupsHtml) {
+    const activeNode = activeNodeId !== 'all' ? getNodeById(activeNodeId) : null;
+    const msg = q
+      ? `No installed apps match “${escapeHtml(state.overviewFilter.trim())}”. Click <strong>App Store</strong> above to search the catalog.`
+      : activeNode
+        ? `No apps assigned to <strong>${escapeHtml(activeNode.name)}</strong> yet. <button type="button" class="node-filter-chip" data-action="select-node" data-id="all" style="margin-left:6px">All Nodes</button>`
+        : 'No apps installed yet. Click <strong>App Store</strong> above to add your first app.';
+    return `${utilityStrip}<div class="empty-box" style="padding:20px">${msg}</div>`;
+  }
+  return `${utilityStrip}<div class="app-cat-groups">${groupsHtml}</div>`;
 }
 
 function overviewHtml() {
@@ -1105,27 +1278,37 @@ function overviewHtml() {
       </section>
     </div>
 
+    ${clusterNodesStripHtml()}
+
     <section>
       <div class="card-head" style="margin-bottom:8px">
         <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
           <h2 class="card-title" style="font-size:13.5px">App Launcher</h2>
           <input id="overview-app-filter" type="search" class="apps-filter-input" placeholder="Filter apps or search store..." value="${escapeHtml(state.overviewFilter)}" aria-label="Filter apps or search store" />
+          ${isMultiNode() && state.selectedNodeId !== 'all' ? (() => {
+            const activeNode = getNodeById(state.selectedNodeId);
+            return activeNode ? `<button type="button" class="node-filter-chip" data-action="select-node" data-id="all">${escapeHtml(activeNode.name)} ×</button>` : '';
+          })() : ''}
         </div>
         <button type="button" class="btn btn-sm" data-nav="apps">Open App Manager →</button>
       </div>
-      <div id="overview-apps-grid" class="apps-grid density-grid">${overviewAppsGridHtml()}</div>
+      <div id="overview-apps-groups">${overviewAppsGridHtml()}</div>
     </section>`;
 }
 
 function appCardHtml(app) {
+  const node = getNodeById(app.nodeId);
   const launchUrl = !state.hostInfo.isCloudPreview && app.status === 'running'
-    ? getAppLaunchUrl(app.hostPort, app.webUiPath)
+    ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId)
     : '';
+  const sub = isMultiNode() && node
+    ? `<span class="tile-node-badge">${escapeHtml(node.name)}</span> · :${app.hostPort}`
+    : `:${app.hostPort} · ${app.status === 'running' ? 'Online' : 'Stopped'}`;
   const inner = `
     ${appIconHtml(app.iconKey, app.accentColor, 28)}
     <div style="min-width:0">
       <div class="app-name"><span class="dot ${escapeHtml(app.status)}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(app.name)}</span></div>
-      <div class="app-sub">:${app.hostPort} · ${escapeHtml(app.category)}</div>
+      <div class="app-sub">${sub}</div>
     </div>`;
   return `
     <div class="app-card ${app.status === 'stopped' ? 'stopped' : ''}">
@@ -2048,6 +2231,37 @@ function settingsViewHtml() {
     </section>
 
     <section class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">Cluster Nodes (${(state.nodes || []).length})</h2>
+          <span class="card-meta">Configure multiple homelab hosts or keep 1 node to hide the Cluster Nodes strip on Overview.</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${isMultiNode() ? `<button type="button" class="btn btn-sm" data-action="single-node-mode">Single-Node View</button>` : ''}
+          <button type="button" class="btn btn-primary btn-sm" data-action="open-add-node">${navIcon('plus', 12)} Add Node</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Node</th><th>Hardware</th><th>Address</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+        <tbody>${(state.nodes || []).map((n) => {
+          const online = n.status !== 'offline';
+          const locked = n.isLocal && state.settings.safeMode !== false;
+          return `
+            <tr>
+              <td><strong style="font-size:12.5px">${escapeHtml(n.name)}</strong>${n.isLocal ? ' <span class="pill sky" style="margin-left:4px">Local</span>' : ''}<div class="mono" style="font-size:10.5px;color:var(--text-muted)">${escapeHtml(n.hostname)}.local</div></td>
+              <td style="font-size:12px;color:var(--text-secondary)">${escapeHtml(n.hardware || 'Linux Host')}</td>
+              <td class="mono" style="font-size:11.5px">${escapeHtml(n.ip || 'DHCP')}</td>
+              <td><span class="pill ${online ? 'ok' : ''}"><span class="dot ${online ? 'running' : 'stopped'}"></span>${online ? 'online' : 'offline'}</span></td>
+              <td style="text-align:right"><div style="display:inline-flex;gap:6px">
+                <button type="button" class="btn btn-sm" data-action="toggle-node-status" data-id="${escapeHtml(n.id)}" data-status="${online ? 'offline' : 'online'}">${online ? 'Set Offline' : 'Set Online'}</button>
+                ${(state.nodes || []).length > 1 && !locked ? `<button type="button" class="btn btn-danger btn-sm" data-action="delete-node" data-id="${escapeHtml(n.id)}" data-name="${escapeHtml(n.name)}">Remove</button>` : locked ? `<span class="pill ok" title="Protected by Safe Mode">${navIcon('shield', 11)} Local</span>` : ''}
+              </div></td>
+            </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+    </section>
+
+    <section class="card">
       <div class="card-head"><h2 class="card-title">Appearance &amp; Backup</h2></div>
       <div class="wallpaper-grid" style="margin-bottom:14px">
         ${BACKDROPS.map((wp) => `
@@ -2285,13 +2499,14 @@ function renderModal() {
   if (m.type === 'app-drawer') {
     const app = state.installedApps.find((a) => a.id === m.id);
     if (!app) { root.innerHTML = ''; return; }
-    const liveUrl = !state.hostInfo.isCloudPreview ? getAppLaunchUrl(app.hostPort, app.webUiPath) : '';
-    const displayUrl = liveUrl || `http://${state.settings.hostname}.local:${app.hostPort}${app.webUiPath}`;
+    const node = getNodeById(app.nodeId);
+    const liveUrl = !state.hostInfo.isCloudPreview ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId) : '';
+    const displayUrl = liveUrl || `http://${(node?.hostname || state.settings.hostname)}.local:${app.hostPort}${app.webUiPath}`;
     root.innerHTML = `
       <div class="modal-backdrop" data-action="close-modal-bg">
         <div class="modal-window" role="dialog" aria-modal="true">
           <div class="modal-head">
-            <div style="display:flex;align-items:center;gap:12px">${appIconHtml(app.iconKey, app.accentColor, 38)}<div><h2 class="modal-title">${escapeHtml(app.name)}</h2><div class="card-meta mono">${liveUrl ? `<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--sky-hover);text-decoration:none">${escapeHtml(displayUrl)} ↗</a>` : escapeHtml(displayUrl)}</div></div></div>
+            <div style="display:flex;align-items:center;gap:12px">${appIconHtml(app.iconKey, app.accentColor, 38)}<div><h2 class="modal-title">${escapeHtml(app.name)}</h2><div class="card-meta mono">${liveUrl ? `<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--sky-hover);text-decoration:none">${escapeHtml(displayUrl)} ↗</a>` : escapeHtml(displayUrl)}${isMultiNode() && node ? ` · ${escapeHtml(node.name)}` : ''}</div></div></div>
             <button type="button" class="icon-btn" data-action="close-modal">${navIcon('close', 17)}</button>
           </div>
           <div class="modal-body">
@@ -2320,6 +2535,7 @@ function renderModal() {
   if (m.type === 'edit-app') {
     const app = state.installedApps.find((a) => a.id === m.id);
     if (!app) { root.innerHTML = ''; return; }
+    const activeNodeId = getNodeById(app.nodeId)?.id || '';
     root.innerHTML = `
       <div class="modal-backdrop" data-action="close-modal-bg">
         <form id="edit-app-form" data-id="${escapeHtml(app.id)}" class="modal-window">
@@ -2328,7 +2544,8 @@ function renderModal() {
             <div class="form-grid">
               <div class="form-field"><label class="form-label" for="e-port">Port Number</label><input id="e-port" type="number" min="1" max="65535" class="form-input" value="${app.hostPort}" /></div>
               <div class="form-field"><label class="form-label" for="e-restart">Auto-Restart Policy</label><select id="e-restart" class="form-select">${['unless-stopped', 'always', 'on-failure', 'no'].map((p) => `<option value="${p}" ${app.restartPolicy === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div>
-              <div class="form-field full"><label class="form-label" for="e-mem">Memory Limit (MB)</label><input id="e-mem" type="number" min="64" max="65536" class="form-input" value="${app.memoryLimitMb}" /></div>
+              ${isMultiNode() ? `<div class="form-field"><label class="form-label" for="e-node">Cluster Node</label><select id="e-node" class="form-select">${(state.nodes || []).map((n) => `<option value="${escapeHtml(n.id)}" ${n.id === activeNodeId ? 'selected' : ''}>${escapeHtml(n.name)}${n.ip ? ` (${escapeHtml(n.ip)})` : ''}</option>`).join('')}</select></div>` : ''}
+              <div class="form-field ${isMultiNode() ? '' : 'full'}"><label class="form-label" for="e-mem">Memory Limit (MB)</label><input id="e-mem" type="number" min="64" max="65536" class="form-input" value="${app.memoryLimitMb}" /></div>
             </div>
             <details class="advanced-details">
               <summary>Advanced: Edit docker-compose.yml</summary>
@@ -2579,6 +2796,24 @@ function renderModal() {
             <div class="form-field full"><label class="form-label" for="j-cmd">Command</label><input id="j-cmd" class="form-input mono" value="homelab mover start" required /></div>
           </div></div>
           <div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Save Schedule</button></div>
+        </form>
+      </div>`;
+    return;
+  }
+
+  if (m.type === 'add-node') {
+    root.innerHTML = `
+      <div class="modal-backdrop" data-action="close-modal-bg">
+        <form id="add-node-form" class="modal-window" style="max-width:480px" role="dialog" aria-modal="true">
+          <div class="modal-head"><h2 class="modal-title">Add Cluster Node</h2><button type="button" class="icon-btn" data-action="close-modal">${navIcon('close', 17)}</button></div>
+          <div class="modal-body"><div class="form-grid">
+            <div class="form-field"><label class="form-label" for="n-name">Node Label</label><input id="n-name" class="form-input" placeholder="Media Node" required maxlength="48" /></div>
+            <div class="form-field"><label class="form-label" for="n-host">Hostname</label><input id="n-host" class="form-input mono" placeholder="media-node" maxlength="48" /></div>
+            <div class="form-field full"><label class="form-label" for="n-hw">Hardware Summary</label><input id="n-hw" class="form-input" placeholder="6-Core · 16 GB · iGPU Transcode" maxlength="80" /></div>
+            <div class="form-field"><label class="form-label" for="n-ip">Local IP Address</label><input id="n-ip" class="form-input mono" placeholder="192.168.1.20" maxlength="45" /></div>
+            <div class="form-field"><label class="form-label" for="n-status">Status</label><select id="n-status" class="form-select"><option value="online">Online</option><option value="offline">Offline</option></select></div>
+          </div></div>
+          <div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Add Node</button></div>
         </form>
       </div>`;
     return;
@@ -3232,6 +3467,55 @@ document.addEventListener('click', async (e) => {
         toast(`Hostname set to ${h}.local`);
         break;
       }
+      case 'select-node': {
+        if (id === 'all' || state.selectedNodeId === id) {
+          state.selectedNodeId = 'all';
+        } else {
+          state.selectedNodeId = id;
+        }
+        renderView();
+        break;
+      }
+      case 'open-add-node': state.modal = { type: 'add-node' }; renderModal(); break;
+      case 'toggle-node-status': {
+        const nextStatus = target.dataset.status === 'offline' ? 'offline' : 'online';
+        await api.updateNode(id, { status: nextStatus });
+        await refreshState();
+        toast(`Node marked ${nextStatus}.`);
+        break;
+      }
+      case 'delete-node': {
+        const nodeName = target.dataset.name || 'node';
+        openConfirm({
+          title: `Remove Node "${nodeName}"?`,
+          message: 'Any apps assigned to this node will be moved to your primary local node. A recovery point is saved first.',
+          confirmLabel: 'Remove Node',
+          onConfirm: async () => {
+            await api.deleteNode(id);
+            await refreshState();
+            toast(`Removed node "${nodeName}".`);
+          },
+        });
+        break;
+      }
+      case 'single-node-mode': {
+        const remotes = (state.nodes || []).filter((n) => !n.isLocal);
+        if (!remotes.length) break;
+        openConfirm({
+          title: 'Switch to Single-Node View?',
+          message: `This removes ${remotes.length} secondary node${remotes.length === 1 ? '' : 's'} and moves their apps to your local primary node. The Cluster Nodes strip hides automatically when only 1 node is configured.`,
+          confirmLabel: 'Use Single Node',
+          onConfirm: async () => {
+            for (const n of remotes) {
+              await api.deleteNode(n.id);
+            }
+            state.selectedNodeId = 'all';
+            await refreshState();
+            toast('Switched to clean single-node view.');
+          },
+        });
+        break;
+      }
       case 'import-backup-trigger': document.getElementById('import-backup-input')?.click(); break;
     }
   } catch (err) {
@@ -3343,7 +3627,7 @@ document.addEventListener('input', (e) => {
     applyBackdrop();
   } else if (t.id === 'overview-app-filter') {
     state.overviewFilter = t.value;
-    const g = document.getElementById('overview-apps-grid');
+    const g = document.getElementById('overview-apps-groups');
     if (g) {
       g.innerHTML = overviewAppsGridHtml();
       applyAppsDensity(state.installedApps.length + getOverviewHostContainers().length + 3);
@@ -3527,10 +3811,12 @@ document.addEventListener('submit', async (e) => {
       const yamlEl = document.getElementById('e-yaml');
       const yaml = yamlEl ? yamlEl.value : undefined;
       const p = yaml ? parseComposeYaml(yaml) : {};
+      const nodeEl = document.getElementById('e-node');
       const payload = {
         hostPort: p.hostPort || Number(document.getElementById('e-port').value),
         restartPolicy: p.restartPolicy || document.getElementById('e-restart').value,
         memoryLimitMb: Number(document.getElementById('e-mem').value),
+        ...(nodeEl ? { nodeId: nodeEl.value } : {}),
         volumes: p.volumes,
         envVars: p.envVars,
         composeYaml: yaml,
@@ -3554,6 +3840,18 @@ document.addEventListener('submit', async (e) => {
           throw err;
         }
       }
+    } else if (f.id === 'add-node-form') {
+      e.preventDefault();
+      const created = await api.addNode({
+        name: document.getElementById('n-name').value.trim(),
+        hostname: document.getElementById('n-host').value.trim(),
+        hardware: document.getElementById('n-hw').value.trim(),
+        ip: document.getElementById('n-ip').value.trim(),
+        status: document.getElementById('n-status').value,
+      });
+      state.modal = null;
+      await refreshState();
+      toast(`Added cluster node "${created.name}".`);
     } else if (f.id === 'switch-mode-form') {
       e.preventDefault();
       const targetMode = f.dataset.mode;
