@@ -124,6 +124,28 @@ const TERM_COMMANDS = [
   'vm', 'docker', 'pwd', 'ls', 'cd', 'cat', 'mkdir', 'touch', 'rm',
 ];
 
+const COMPOSE_RO_SNIPPET = `services:
+  homelab:
+    image: node:22-alpine
+    container_name: homelab
+    working_dir: /app
+    command: node server.js
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - HOMELAB_HOST=0.0.0.0
+      - HOMELAB_DATA_DIR=/var/lib/homelab
+      - HOMELAB_STORAGE_ROOT=/srv/homelab
+      - DOCKER_SOCKET_PATH=/var/run/docker.sock
+    volumes:
+      - ./:/app:ro
+      - ./homelab-data:/var/lib/homelab
+      - ./homelab-vault:/srv/homelab
+      - ./dashboard.config.json:/var/lib/homelab/dashboard.config.json:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro`;
+
 const state = {
   auth: { checked: false, authRequired: false, needsSetup: false, authenticated: false, username: null, previewMode: false },
   authError: null,
@@ -135,6 +157,10 @@ const state = {
 
   settings: {
     hostname: 'homelab',
+    title: 'Homelab Command Center',
+    showNodeStrip: 'auto',
+    showNodeBadges: 'auto',
+    defaultCategoryOrder: ['Media', 'Downloads', 'Network & Security', 'Smart Home', 'AI & Automation', 'System'],
     backdrop: 'alpine-dusk',
     backdropOpacity: 0.58,
     searchEngine: 'google',
@@ -142,8 +168,12 @@ const state = {
     safeMode: true,
     onboardingDismissed: false,
   },
-  hostInfo: { installOrigin: window.location.origin, dataDir: '', storageRoot: '', isCloudPreview: false },
+  hostInfo: { installOrigin: window.location.origin, dataDir: '', storageRoot: '', isCloudPreview: false, isDemoFallback: false, dockerCanControl: false },
   dockerAvailable: false,
+  dockerCanControl: false,
+  dockerDiscovery: null,
+  hiddenContainers: [],
+  overviewApps: [],
   hostDisks: [],
   catalog: [],
   snapshots: [],
@@ -415,10 +445,12 @@ async function refreshState(rerender = true) {
       },
       mergePools: Array.isArray(data.mergePools) ? data.mergePools : [],
       remoteShares: Array.isArray(data.remoteShares) ? data.remoteShares : [],
+      hiddenContainers: Array.isArray(data.hiddenContainers) ? data.hiddenContainers : [],
       nodes: Array.isArray(data.nodes) ? data.nodes : [],
       disks: data.disks,
       shares: data.shares,
       installedApps: data.installedApps,
+      overviewApps: Array.isArray(data.overviewApps) ? data.overviewApps : data.installedApps,
       vms: data.vms,
       services: data.services,
       users: data.users,
@@ -426,10 +458,13 @@ async function refreshState(rerender = true) {
       logs: data.logs,
       catalog: data.catalog,
       snapshots: data.snapshots || [],
-      dockerAvailable: data.dockerAvailable,
+      dockerDiscovery: data.dockerDiscovery || null,
+      dockerAvailable: Boolean(data.dockerAvailable),
+      dockerCanControl: Boolean(data.dockerDiscovery?.canControl),
+      dockerContainers: Array.isArray(data.dockerContainers) ? data.dockerContainers : state.dockerContainers,
       hostInfo: data.hostInfo || state.hostInfo,
     });
-    if (state.selectedNodeId !== 'all' && (state.nodes.length <= 1 || !state.nodes.some((n) => n.id === state.selectedNodeId))) {
+    if (state.selectedNodeId !== 'all' && (!shouldShowNodeStrip() || !state.nodes.some((n) => n.id === state.selectedNodeId))) {
       state.selectedNodeId = 'all';
     }
     applyBackdrop();
@@ -498,13 +533,26 @@ async function loadUpdates(force = false) {
   }
 }
 
-async function loadDockerContainers() {
+async function loadDockerContainers(force = false) {
   if (state.auth.authRequired && !state.auth.authenticated) return;
   state.dockerLoading = true;
   if (state.view === 'apps' && state.appsTab === 'docker') renderView();
   try {
-    const res = await api.listDockerContainers();
-    state.dockerAvailable = Boolean(res.available);
+    const res = await api.getDiscoveredApps(force);
+    state.dockerAvailable = res.mode === 'live';
+    state.dockerCanControl = Boolean(res.canControl);
+    state.dockerDiscovery = {
+      mode: res.mode,
+      reason: res.reason,
+      socketPath: res.socketPath,
+      socketAvailable: Boolean(res.socketAvailable),
+      readOnly: Boolean(res.readOnly),
+      canControl: Boolean(res.canControl),
+      discoveredCount: Number(res.discoveredCount) || 0,
+      visibleDiscoveredCount: Number(res.visibleDiscoveredCount) || 0,
+      hiddenCount: Number(res.hiddenCount) || 0,
+    };
+    if (Array.isArray(res.apps)) state.overviewApps = res.apps;
     state.dockerContainers = Array.isArray(res.containers) ? res.containers : [];
   } catch {
     state.dockerContainers = [];
@@ -856,6 +904,20 @@ function isMultiNode() {
   return (state.nodes || []).length > 1;
 }
 
+function shouldShowNodeStrip() {
+  const mode = state.settings.showNodeStrip || 'auto';
+  if (mode === 'never') return false;
+  if (mode === 'always') return (state.nodes || []).length > 0;
+  return (state.nodes || []).length > 1;
+}
+
+function shouldShowNodeBadges() {
+  const mode = state.settings.showNodeBadges || 'auto';
+  if (mode === 'never') return false;
+  if (mode === 'always') return (state.nodes || []).length > 0;
+  return (state.nodes || []).length > 1;
+}
+
 function getLocalNode() {
   return (state.nodes || []).find((n) => n.isLocal) || (state.nodes || [])[0] || null;
 }
@@ -877,6 +939,53 @@ function getAppLaunchUrl(port, webUiPath = '/', nodeId = null) {
   return `http://${host}:${p}${safePath}`;
 }
 
+function getAppCardUrl(app) {
+  if (state.hostInfo.isCloudPreview || app.status !== 'running') return '';
+  if (app.url && /^https?:\/\/[^\s]+$/i.test(String(app.url).trim())) {
+    return String(app.url).trim();
+  }
+  return getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId);
+}
+
+function exportClientConfigJson() {
+  const s = state.settings || {};
+  const payload = {
+    settings: {
+      title: s.title || 'Homelab Command Center',
+      showNodeStrip: s.showNodeStrip || 'auto',
+      showNodeBadges: s.showNodeBadges || 'auto',
+      defaultCategoryOrder: Array.isArray(s.defaultCategoryOrder) && s.defaultCategoryOrder.length
+        ? s.defaultCategoryOrder
+        : ['Media', 'Downloads', 'Network & Security', 'Smart Home', 'AI & Automation', 'System'],
+    },
+    hiddenContainers: Array.isArray(state.hiddenContainers) ? state.hiddenContainers : [],
+    nodes: (state.nodes || []).map((n) => ({
+      id: n.id,
+      name: n.name,
+      subtitle: n.subtitle || n.hardware || '',
+      ip: n.ip || '',
+      role: n.role || '',
+      healthUrl: n.healthUrl || '',
+    })),
+    apps: (state.installedApps || []).map((a) => {
+      const entry = {
+        id: a.id,
+        name: a.name,
+        url: a.url || '',
+        port: Number(a.hostPort) || 80,
+        category: a.category || 'Other',
+        nodeId: a.nodeId || '',
+        icon: a.iconKey || 'container',
+        description: a.description || '',
+      };
+      if (a.containerName) entry.containerName = a.containerName;
+      if (a.hidden) entry.hidden = true;
+      return entry;
+    }),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
 function matchCatalogStyle(name, image) {
   const hay = `${name || ''} ${image || ''}`.toLowerCase();
   const match = (state.catalog || []).find((c) => {
@@ -888,32 +997,17 @@ function matchCatalogStyle(name, image) {
     : { iconKey: 'docker', accentColor: '#0EA5E9', category: 'Containers' };
 }
 
-function getOverviewHostContainers(q = '') {
-  if (state.hostInfo.isCloudPreview || !state.dockerAvailable) return [];
-  const localNode = getLocalNode();
-  if (state.selectedNodeId !== 'all' && localNode && state.selectedNodeId !== localNode.id) return [];
-  const managedPorts = new Set(
-    state.installedApps
-      .filter((a) => a.status === 'running' && a.hostPort && (!localNode || getNodeById(a.nodeId)?.id === localNode.id))
-      .map((a) => Number(a.hostPort))
-  );
-  return (state.dockerContainers || []).filter((c) => {
-    if (!c.webPort || managedPorts.has(Number(c.webPort))) return false;
-    if (!q) return true;
-    return (c.name || '').toLowerCase().includes(q)
-      || (c.image || '').toLowerCase().includes(q)
-      || (c.composeProject || '').toLowerCase().includes(q)
-      || (localNode && (localNode.name.toLowerCase().includes(q) || (localNode.ip || '').toLowerCase().includes(q)));
-  });
+function getOverviewHostContainers() {
+  return [];
 }
 
 function hostDockerCardHtml(c) {
   const running = c.state === 'running';
   const { iconKey, accentColor } = matchCatalogStyle(c.name, c.image);
   const localNode = getLocalNode();
-  const launchUrl = running ? getAppLaunchUrl(c.webPort, '/', localNode?.id) : '';
-  const label = c.name.replace(/^[0-9a-f]{12}_/, '');
-  const sub = isMultiNode() && localNode
+  const launchUrl = running && !state.hostInfo.isCloudPreview && c.webPort ? getAppLaunchUrl(c.webPort, '/', localNode?.id) : '';
+  const label = c.displayName || c.name.replace(/^[0-9a-f]{12}_/, '');
+  const sub = shouldShowNodeBadges() && localNode
     ? `<span class="tile-node-badge">${escapeHtml(localNode.name)}</span> · :${c.webPort}`
     : `:${c.webPort} · Docker`;
   const inner = `
@@ -935,27 +1029,16 @@ function hostDockerCardHtml(c) {
 }
 
 function clusterNodesStripHtml() {
-  if (!isMultiNode()) return '';
+  if (!shouldShowNodeStrip()) return '';
   const nodes = state.nodes || [];
   const onlineCount = nodes.filter((n) => n.status !== 'offline').length;
-  const localNode = getLocalNode();
-  const hostCounts = !state.hostInfo.isCloudPreview && state.dockerAvailable
-    ? (state.dockerContainers || []).filter((c) => Boolean(c.webPort)).length
-    : 0;
+  const hasHealthUrl = nodes.some((n) => Boolean(n.healthUrl));
+  const launcherApps = Array.isArray(state.overviewApps) && state.overviewApps.length ? state.overviewApps : state.installedApps;
   const countByNode = new Map();
   for (const n of nodes) countByNode.set(n.id, 0);
-  for (const a of state.installedApps) {
+  for (const a of launcherApps) {
     const nid = getNodeById(a.nodeId)?.id;
     if (nid) countByNode.set(nid, (countByNode.get(nid) || 0) + 1);
-  }
-  if (localNode && hostCounts > 0) {
-    const managedLocal = new Set(
-      state.installedApps
-        .filter((a) => a.status === 'running' && a.hostPort && getNodeById(a.nodeId)?.id === localNode.id)
-        .map((a) => Number(a.hostPort))
-    );
-    const extraHost = (state.dockerContainers || []).filter((c) => c.webPort && !managedLocal.has(Number(c.webPort))).length;
-    countByNode.set(localNode.id, (countByNode.get(localNode.id) || 0) + extraHost);
   }
 
   return `
@@ -969,6 +1052,7 @@ function clusterNodesStripHtml() {
           ${state.selectedNodeId !== 'all'
             ? `<button type="button" class="node-filter-chip" data-action="select-node" data-id="all">All Nodes ×</button>`
             : `<span class="pill sky">All Nodes</span>`}
+          ${hasHealthUrl ? `<button type="button" class="btn btn-sm" data-action="probe-nodes" title="Probe node health URLs">${navIcon('refresh', 12)} Check Health</button>` : ''}
           <button type="button" class="btn btn-sm" data-action="open-add-node">${navIcon('plus', 12)} Add Node</button>
         </div>
       </div>
@@ -983,10 +1067,10 @@ function clusterNodesStripHtml() {
                 <span class="node-card-name"><span class="dot ${online ? 'running' : 'stopped'}"></span><span>${escapeHtml(n.name)}</span></span>
                 <span class="node-count-pill">${count} ${count === 1 ? 'app' : 'apps'}</span>
               </div>
-              <div class="node-card-hw">${escapeHtml(n.hardware || 'Linux Host')}</div>
+              <div class="node-card-hw">${escapeHtml(n.subtitle || n.hardware || 'Linux Host')}</div>
               <div class="node-card-foot">
                 <span>${escapeHtml(n.ip || 'DHCP')}</span>
-                <span>${n.isLocal ? 'Local · ' : ''}${escapeHtml(n.hostname || 'node')}.local</span>
+                <span>${escapeHtml(n.role || `${n.hostname || 'node'}.local`)}</span>
               </div>
             </button>`;
         }).join('')}
@@ -996,13 +1080,16 @@ function clusterNodesStripHtml() {
 
 const CATEGORY_ORDER = [
   'Media',
-  'Media Automation',
   'Downloads',
+  'Network & Security',
   'Smart Home',
+  'AI & Automation',
+  'System',
+  'Uncategorized',
+  'Media Automation',
   'Network',
   'Cloud',
   'AI',
-  'AI & Automation',
   'Security',
   'Monitoring',
   'Dev Tools',
@@ -1012,19 +1099,25 @@ const CATEGORY_ORDER = [
   'Other',
 ];
 
+function getLauncherApps() {
+  return Array.isArray(state.overviewApps) ? state.overviewApps : state.installedApps;
+}
+
 function overviewAppsGridHtml() {
   const q = state.overviewFilter.trim().toLowerCase();
-  const activeNodeId = isMultiNode() ? state.selectedNodeId : 'all';
-  const filteredApps = state.installedApps.filter((a) => {
+  const activeNodeId = shouldShowNodeStrip() ? state.selectedNodeId : 'all';
+  const sourceApps = getLauncherApps();
+  const filteredApps = sourceApps.filter((a) => {
     const node = getNodeById(a.nodeId);
     if (activeNodeId !== 'all' && node?.id !== activeNodeId) return false;
     if (!q) return true;
-    return a.name.toLowerCase().includes(q)
+    return (a.name || '').toLowerCase().includes(q)
       || (a.category || '').toLowerCase().includes(q)
+      || (a.description || '').toLowerCase().includes(q)
       || (a.image || '').toLowerCase().includes(q)
+      || (a.containerName || '').toLowerCase().includes(q)
       || (node && (node.name.toLowerCase().includes(q) || (node.ip || '').toLowerCase().includes(q)));
   });
-  const hostContainers = getOverviewHostContainers(q);
   const storeSub = q ? `Search “${state.overviewFilter.trim()}” in store` : `Browse ${state.catalog.length} curated apps`;
 
   const utilDefs = [
@@ -1073,24 +1166,28 @@ function overviewAppsGridHtml() {
 
   const grouped = new Map();
   const pushItem = (catRaw, html) => {
-    const cat = String(catRaw || 'Other').trim() || 'Other';
+    const cat = String(catRaw || 'Uncategorized').trim() || 'Uncategorized';
     if (!grouped.has(cat)) grouped.set(cat, []);
     grouped.get(cat).push(html);
   };
   for (const app of filteredApps) {
     pushItem(app.category, appCardHtml(app));
   }
-  for (const c of hostContainers) {
-    const { category } = matchCatalogStyle(c.name, c.image);
-    pushItem(category, hostDockerCardHtml(c));
-  }
 
+  const prefOrder = Array.isArray(state.settings.defaultCategoryOrder) && state.settings.defaultCategoryOrder.length
+    ? state.settings.defaultCategoryOrder
+    : CATEGORY_ORDER;
   const orderedCats = Array.from(grouped.keys()).sort((a, b) => {
-    const ia = CATEGORY_ORDER.indexOf(a);
-    const ib = CATEGORY_ORDER.indexOf(b);
+    const ia = prefOrder.indexOf(a);
+    const ib = prefOrder.indexOf(b);
     if (ia !== -1 && ib !== -1) return ia - ib;
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
+    const ja = CATEGORY_ORDER.indexOf(a);
+    const jb = CATEGORY_ORDER.indexOf(b);
+    if (ja !== -1 && jb !== -1) return ja - jb;
+    if (ja !== -1) return -1;
+    if (jb !== -1) return 1;
     return a.localeCompare(b);
   });
 
@@ -1110,25 +1207,26 @@ function overviewAppsGridHtml() {
   if (!groupsHtml) {
     const activeNode = activeNodeId !== 'all' ? getNodeById(activeNodeId) : null;
     const msg = q
-      ? `No installed apps match “${escapeHtml(state.overviewFilter.trim())}”. Click <strong>App Store</strong> above to search the catalog.`
+      ? `No apps match “${escapeHtml(state.overviewFilter.trim())}”. Click <strong>App Store</strong> above to search the catalog.`
       : activeNode
         ? `No apps assigned to <strong>${escapeHtml(activeNode.name)}</strong> yet. <button type="button" class="node-filter-chip" data-action="select-node" data-id="all" style="margin-left:6px">All Nodes</button>`
-        : 'No apps installed yet. Click <strong>App Store</strong> above to add your first app.';
+        : 'No apps visible yet. Click <strong>App Store</strong> above to add your first app.';
     return `${utilityStrip}<div class="empty-box" style="padding:20px">${msg}</div>`;
   }
   return `${utilityStrip}<div class="app-cat-groups">${groupsHtml}</div>`;
 }
 
 function overviewHtml() {
-  const runningApps = state.installedApps.filter((a) => a.status === 'running').length;
+  const launcherApps = getLauncherApps();
+  const runningApps = launcherApps.filter((a) => a.status === 'running').length;
   const activeVms = state.vms.filter((v) => v.status === 'running').length;
   const onlineSvcs = state.services.filter((s) => s.status === 'running').length;
-  const appsPct = state.installedApps.length > 0 ? Math.min(100, Math.round((runningApps / state.installedApps.length) * 100)) : 0;
+  const appsPct = launcherApps.length > 0 ? Math.min(100, Math.round((runningApps / launcherApps.length) * 100)) : 0;
   const m = state.metrics;
   const hasSnap = state.snapshots.length > 0;
   const guideDoneCount = [
     state.disks.every((d) => d.smart.status === 'PASSED'),
-    state.installedApps.length >= 6,
+    launcherApps.length >= 6,
     state.visitedVault,
     hasSnap,
   ].filter(Boolean).length;
@@ -1136,14 +1234,23 @@ function overviewHtml() {
   const iface = names.includes(state.selectedIface) ? state.selectedIface : names[0] || 'eth0';
   const cpuPct = m ? Math.round(m.cpuPercent) : 0;
   const memPct = m ? Math.round(m.memory.percent) : 0;
+  const disc = state.dockerDiscovery;
+  const isLiveDiscovery = disc?.mode === 'live';
+  const showPreviewSub = state.hostInfo.isCloudPreview || (!state.auth.authRequired && !isLiveDiscovery);
+  const modeSub = isLiveDiscovery
+    ? `Docker Auto-Discovery (${disc.visibleDiscoveredCount} live${disc.hiddenCount ? ` · ${disc.hiddenCount} hidden` : ''})`
+    : showPreviewSub
+      ? 'Interactive Preview (no login needed)'
+      : 'Local-First Server';
 
   return `
     <div class="page-header cc-header">
       <div>
-        <h1 class="page-title">${escapeHtml(state.settings.hostname)} Command Center</h1>
-        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} shared folders · ${state.hostInfo.isCloudPreview ? 'Interactive Preview (no login needed)' : 'Local-First Server'}</p>
+        <h1 class="page-title">${escapeHtml(state.settings.title || `${state.settings.hostname} Command Center`)}</h1>
+        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} shared folders · ${escapeHtml(modeSub)}</p>
       </div>
       <div class="header-actions">
+        ${disc?.reason === 'permission-denied' ? `<span class="pill warn" title="Mount /var/run/docker.sock readable (:ro) to enable live container discovery">Demo Fallback (docker.sock permission denied)</span>` : ''}
         <button type="button" class="btn btn-sm" data-action="save-snapshot">Save Recovery Point</button>
         <button type="button" class="btn btn-primary btn-sm" data-nav="apps" data-tab="store">${navIcon('plus', 12)} Install App</button>
       </div>
@@ -1164,7 +1271,7 @@ function overviewHtml() {
             <span class="guide-step-desc">Pick MergerFS, Parity, Mirror, or JBOD</span>
           </button>
           <button type="button" class="guide-step" data-nav="apps" data-tab="store">
-            <div class="guide-step-head"><span>2. Try a Starter Pack</span><span class="pill sky">${state.installedApps.length >= 6 ? '✓ Done' : '1 click'}</span></div>
+            <div class="guide-step-head"><span>2. Try a Starter Pack</span><span class="pill sky">${launcherApps.length >= 6 ? '✓ Done' : '1 click'}</span></div>
             <span class="guide-step-desc">Install Jellyfin, Immich &amp; more in 1 click</span>
           </button>
           <button type="button" class="guide-step" data-action="browse-share" data-name="documents">
@@ -1223,7 +1330,7 @@ function overviewHtml() {
       </section>
 
       <section class="card kpi-card">
-        <div class="kpi-top"><span class="kpi-label">Apps &amp; Services</span><span class="pill ${runningApps === state.installedApps.length ? 'ok' : 'sky'}">${runningApps === state.installedApps.length ? 'All Online' : `${runningApps} Active`}</span></div>
+        <div class="kpi-top"><span class="kpi-label">Apps &amp; Services</span><span class="pill ${runningApps === launcherApps.length ? 'ok' : 'sky'}">${runningApps === launcherApps.length ? 'All Online' : `${runningApps} Active`}</span></div>
         <div class="ring-row">
           <div class="ring-wrap">
             <svg viewBox="0 0 80 80" aria-hidden="true">
@@ -1233,7 +1340,7 @@ function overviewHtml() {
             <div class="ring-val">${appsPct}%</div>
           </div>
           <div class="ring-meta">
-            <div class="ring-big">${runningApps}/${state.installedApps.length} apps</div>
+            <div class="ring-big">${runningApps}/${launcherApps.length} apps</div>
             <div class="kpi-sub">${activeVms}/${state.vms.length} VMs · ${onlineSvcs}/${state.services.length} services</div>
           </div>
         </div>
@@ -1285,10 +1392,11 @@ function overviewHtml() {
         <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
           <h2 class="card-title" style="font-size:13.5px">App Launcher</h2>
           <input id="overview-app-filter" type="search" class="apps-filter-input" placeholder="Filter apps or search store..." value="${escapeHtml(state.overviewFilter)}" aria-label="Filter apps or search store" />
-          ${isMultiNode() && state.selectedNodeId !== 'all' ? (() => {
+          ${shouldShowNodeStrip() && state.selectedNodeId !== 'all' ? (() => {
             const activeNode = getNodeById(state.selectedNodeId);
             return activeNode ? `<button type="button" class="node-filter-chip" data-action="select-node" data-id="all">${escapeHtml(activeNode.name)} ×</button>` : '';
           })() : ''}
+          ${isLiveDiscovery ? `<span class="pill ok" title="Read-only Docker Engine auto-discovery">Docker Live${disc.readOnly ? ' (RO)' : ''}</span><button type="button" class="btn btn-sm" data-action="refresh-docker" ${state.dockerLoading ? 'disabled' : ''}>${navIcon('refresh', 12)} Refresh</button>` : ''}
         </div>
         <button type="button" class="btn btn-sm" data-nav="apps">Open App Manager →</button>
       </div>
@@ -1298,12 +1406,18 @@ function overviewHtml() {
 
 function appCardHtml(app) {
   const node = getNodeById(app.nodeId);
-  const launchUrl = !state.hostInfo.isCloudPreview && app.status === 'running'
-    ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId)
+  const portLabel = Number(app.hostPort) > 0 ? `:${app.hostPort}` : '';
+  const launchUrl = app.status === 'running' && !state.hostInfo.isCloudPreview
+    ? (getAppCardUrl(app) || (Number(app.hostPort) > 0 ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId) : ''))
     : '';
-  const sub = isMultiNode() && node
-    ? `<span class="tile-node-badge">${escapeHtml(node.name)}</span> · :${app.hostPort}`
-    : `:${app.hostPort} · ${app.status === 'running' ? 'Online' : 'Stopped'}`;
+  const statusWord = app.status === 'running' ? 'Online' : 'Stopped';
+  const sub = shouldShowNodeBadges() && node
+    ? `<span class="tile-node-badge">${escapeHtml(node.name)}</span>${portLabel ? ` · ${portLabel}` : ''}`
+    : `${portLabel ? `${portLabel} · ` : ''}${app.source === 'docker' ? 'Docker' : statusWord}`;
+  const bottomText = app.description || app.dockerStatus || `${app.image || 'container'}${app.tag ? `:${app.tag}` : ''}`;
+  const isPureDiscovered = app.source === 'docker';
+  const isLiveDiscovered = app.source === 'docker' || app.source === 'docker+config';
+  const canMutateHost = state.settings.safeMode === false && state.dockerCanControl;
   const inner = `
     ${appIconHtml(app.iconKey, app.accentColor, 28)}
     <div style="min-width:0">
@@ -1315,20 +1429,33 @@ function appCardHtml(app) {
       <div class="app-card-top">
         ${launchUrl
           ? `<a class="app-card-open" href="${escapeHtml(launchUrl)}" target="_blank" rel="noopener noreferrer" title="Open ${escapeHtml(app.name)} (${escapeHtml(launchUrl)})">${inner}</a>`
-          : `<button type="button" class="app-card-open" data-action="open-app-drawer" data-id="${escapeHtml(app.id)}">${inner}</button>`}
+          : isPureDiscovered
+            ? `<button type="button" class="app-card-open" data-action="docker-logs" data-name="${escapeHtml(app.containerName || app.name)}" title="View ${escapeHtml(app.name)} logs">${inner}</button>`
+            : `<button type="button" class="app-card-open" data-action="open-app-drawer" data-id="${escapeHtml(app.id)}">${inner}</button>`}
         <button type="button" class="icon-btn-flat" aria-label="Actions for ${escapeHtml(app.name)}" data-action="toggle-app-menu" data-id="${escapeHtml(app.id)}">${navIcon('dots', 14)}</button>
       </div>
-      <div class="app-sub">${escapeHtml(`${app.image}:${app.tag}`)}</div>
-      ${state.openMenuAppId === app.id ? `
+      <div class="app-sub">${escapeHtml(bottomText)}</div>
+      ${state.openMenuAppId === app.id ? (
+        isPureDiscovered ? `
+        <div class="context-menu">
+          ${launchUrl ? `<a href="${escapeHtml(launchUrl)}" target="_blank" rel="noopener noreferrer">Open Web UI ↗</a>` : ''}
+          <button type="button" data-action="docker-logs" data-name="${escapeHtml(app.containerName || app.name)}">View Logs</button>
+          <button type="button" data-action="toggle-hide-container" data-name="${escapeHtml(app.containerName || app.name)}" data-hidden="1">Hide Container</button>
+          <button type="button" data-nav="apps" data-tab="docker">Manage in Host Docker</button>
+        </div>`
+        : `
         <div class="context-menu">
           ${launchUrl ? `<a href="${escapeHtml(launchUrl)}" target="_blank" rel="noopener noreferrer">Open Web UI ↗</a>` : ''}
           <button type="button" data-action="open-app-drawer" data-id="${escapeHtml(app.id)}">Open Info</button>
           <button type="button" data-action="edit-app" data-id="${escapeHtml(app.id)}">Settings</button>
           <button type="button" data-action="logs-app" data-id="${escapeHtml(app.id)}">View Logs</button>
-          <button type="button" data-action="app-status" data-id="${escapeHtml(app.id)}" data-status="restarting">Restart</button>
-          <button type="button" data-action="app-status" data-id="${escapeHtml(app.id)}" data-status="${app.status === 'running' ? 'stopped' : 'running'}">${app.status === 'running' ? 'Stop' : 'Start'}</button>
-          <button type="button" class="danger" data-action="delete-app" data-id="${escapeHtml(app.id)}">Uninstall</button>
-        </div>` : ''}
+          ${app.containerName ? `<button type="button" data-action="toggle-hide-container" data-name="${escapeHtml(app.containerName)}" data-hidden="1">Hide Container</button>` : ''}
+          ${(!isLiveDiscovered || canMutateHost) ? `
+            <button type="button" data-action="app-status" data-id="${escapeHtml(app.id)}" data-status="restarting">Restart</button>
+            <button type="button" data-action="app-status" data-id="${escapeHtml(app.id)}" data-status="${app.status === 'running' ? 'stopped' : 'running'}">${app.status === 'running' ? 'Stop' : 'Start'}</button>
+            <button type="button" class="danger" data-action="delete-app" data-id="${escapeHtml(app.id)}">Uninstall</button>` : ''}
+        </div>`
+      ) : ''}
     </div>`;
 }
 
@@ -1343,15 +1470,22 @@ function appsViewHtml() {
   const installedFiltered = state.installedApps.filter((a) => state.appFilter === 'all' || a.status === state.appFilter);
   const dq = state.dockerSearch.trim().toLowerCase();
   const hostFiltered = (state.dockerContainers || []).filter(
-    (c) => !dq || c.name.toLowerCase().includes(dq) || (c.image || '').toLowerCase().includes(dq) || (c.composeProject || '').toLowerCase().includes(dq)
+    (c) => !dq
+      || c.name.toLowerCase().includes(dq)
+      || (c.displayName || '').toLowerCase().includes(dq)
+      || (c.category || '').toLowerCase().includes(dq)
+      || (c.image || '').toLowerCase().includes(dq)
+      || (c.composeProject || '').toLowerCase().includes(dq)
   );
   const hostUrlHost = window.location.hostname || state.settings.hostname;
+  const canControlDocker = state.settings.safeMode === false && state.dockerCanControl;
+  const discReason = state.dockerDiscovery?.reason || 'missing';
 
   return `
     <div class="page-header">
       <div>
         <h1 class="page-title">Apps &amp; Community Store</h1>
-        <p class="page-sub">${state.dockerAvailable ? 'Live Docker Engine detected — manage real host containers and deploy Docker Compose stacks.' : 'One-click apps with automatic port conflict protection.'}</p>
+        <p class="page-sub">${state.dockerAvailable ? `Live Docker Engine detected${canControlDocker ? ' — manage real host containers and deploy Docker Compose stacks.' : ' (read-only auto-discovery active).'}` : 'One-click apps with automatic port conflict protection.'}</p>
       </div>
       <div class="tabs-bar">
         <button type="button" class="tab-btn ${state.appsTab === 'installed' ? 'active' : ''}" data-action="apps-tab" data-tab="installed">Installed (${state.installedApps.length})</button>
@@ -1371,9 +1505,14 @@ function appsViewHtml() {
       !state.dockerAvailable ? `
         <div class="helper-banner">
           ${navIcon('apps', 16)}
-          <div><strong>Docker Engine Not Detected:</strong> This environment is running in safe sandbox mode or without Docker socket access. On your Linux server, run <span class="mono">install.sh</span> (Docker access is enabled automatically when Docker is installed).</div>
+          <div><strong>Demo / Preview Fallback (${escapeHtml(discReason === 'permission-denied' ? 'permission denied on docker.sock' : discReason === 'preview' ? 'hosted sandbox' : 'socket not mounted')}):</strong> <span class="mono">/var/run/docker.sock</span> is not readable in this environment, so HomeLab stays online with simulated sample apps. To enable read-only auto-discovery in Docker Compose, mount <span class="mono">/var/run/docker.sock:/var/run/docker.sock:ro</span> (see Settings → One-Line Linux Installer).</div>
         </div>`
       : `
+        ${!canControlDocker ? `
+          <div class="helper-banner" style="border-color:rgba(16,185,129,0.32)">
+            ${navIcon('shield', 16)}
+            <div><strong>${state.settings.safeMode !== false ? 'Safe Mode ON — Read-Only Discovery:' : 'Read-Only Socket Mode (:ro):'}</strong> ${state.settings.safeMode !== false ? 'Direct Docker socket controls (start, stop, restart, remove) are hidden and blocked while Safe Mode is enabled.' : 'Docker socket is mounted read-only without CLI control access.'} You can still view logs, open web UIs, and hide/unhide containers from the Command Center.</div>
+          </div>` : ''}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
           <input id="docker-search-input" type="search" class="form-input" style="max-width:300px" placeholder="Filter host containers..." value="${escapeHtml(state.dockerSearch)}" />
           <div style="display:flex;align-items:center;gap:8px">
@@ -1388,14 +1527,17 @@ function appsViewHtml() {
               ${hostFiltered.length === 0 ? '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px">No matching Docker containers found on this host.</td></tr>'
                 : hostFiltered.map((c) => {
                   const running = c.state === 'running';
-                  const safeRm = state.settings.safeMode !== false && running;
+                  const isHidden = Boolean(c.hidden);
                   return `
                     <tr>
                       <td>
                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                           <span class="dot ${running ? 'ok' : 'stopped'}"></span>
-                          <strong style="font-size:13px">${escapeHtml(c.name)}</strong>
-                          ${c.composeProject ? `<span class="pill sky">${escapeHtml(c.composeProject)}</span>` : ''}
+                          <strong style="font-size:13px">${escapeHtml(c.displayName || c.name)}</strong>
+                          ${c.displayName && c.displayName.toLowerCase() !== c.name.toLowerCase() ? `<span class="mono" style="font-size:10.5px;color:var(--text-muted)">${escapeHtml(c.name)}</span>` : ''}
+                          ${c.category ? `<span class="pill sky">${escapeHtml(c.category)}</span>` : ''}
+                          ${isHidden ? `<span class="pill warn">Hidden</span>` : ''}
+                          ${c.composeProject ? `<span class="pill">${escapeHtml(c.composeProject)}</span>` : ''}
                         </div>
                       </td>
                       <td class="mono" style="font-size:11.5px;color:var(--text-secondary)">${escapeHtml(c.image)}</td>
@@ -1406,11 +1548,11 @@ function appsViewHtml() {
                       <td style="text-align:right">
                         <div style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
                           <button type="button" class="btn btn-sm" data-action="docker-logs" data-name="${escapeHtml(c.name)}">Logs</button>
-                          <button type="button" class="btn btn-sm" data-action="docker-action" data-name="${escapeHtml(c.name)}" data-cmd="${running ? 'stop' : 'start'}">${running ? 'Stop' : 'Start'}</button>
-                          <button type="button" class="btn btn-sm" data-action="docker-action" data-name="${escapeHtml(c.name)}" data-cmd="restart">Restart</button>
-                          ${safeRm
-                            ? `<span class="pill ok" title="Safe Mode: stop container first before removing">${navIcon('shield', 12)} Safe</span>`
-                            : `<button type="button" class="btn btn-danger btn-sm" data-action="docker-remove" data-name="${escapeHtml(c.name)}">${navIcon('trash', 13)}</button>`}
+                          <button type="button" class="btn btn-sm" data-action="toggle-hide-container" data-name="${escapeHtml(c.name)}" data-hidden="${isHidden ? '0' : '1'}">${isHidden ? 'Unhide' : 'Hide'}</button>
+                          ${canControlDocker ? `
+                            <button type="button" class="btn btn-sm" data-action="docker-action" data-name="${escapeHtml(c.name)}" data-cmd="${running ? 'stop' : 'start'}">${running ? 'Stop' : 'Start'}</button>
+                            <button type="button" class="btn btn-sm" data-action="docker-action" data-name="${escapeHtml(c.name)}" data-cmd="restart">Restart</button>
+                            <button type="button" class="btn btn-danger btn-sm" data-action="docker-remove" data-name="${escapeHtml(c.name)}">${navIcon('trash', 13)}</button>` : ''}
                         </div>
                       </td>
                     </tr>`;
@@ -2228,29 +2370,69 @@ function settingsViewHtml() {
         <a class="btn btn-sm" href="/releases/homelab.tar.gz">${navIcon('download', 13)} Download Tarball</a>
       </div>
       <div class="code-box"><code id="install-cmd-text">${escapeHtml(cmd)}</code><button type="button" class="btn btn-primary btn-sm" data-action="copy-install-cmd">${navIcon('copy', 13)} Copy</button></div>
+      <details class="advanced-details" style="margin-top:12px">
+        <summary>Docker Compose (Read-Only <code>:ro</code> Auto-Discovery)</summary>
+        <p style="margin:6px 0 8px;font-size:12px;color:var(--text-secondary)">Mount <code>/var/run/docker.sock:ro</code> so HomeLab discovers running containers without write access to Docker.</p>
+        <div style="position:relative">
+          <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border);font-size:11.5px;line-height:1.5;overflow-x:auto">${escapeHtml(COMPOSE_RO_SNIPPET)}</pre>
+          <button type="button" class="btn btn-sm" style="margin-top:8px" data-action="copy-compose-snippet">${navIcon('copy', 12)} Copy Compose YAML</button>
+        </div>
+      </details>
     </section>
 
     <section class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Cluster Nodes (${(state.nodes || []).length})</h2>
-          <span class="card-meta">Configure multiple homelab hosts or keep 1 node to hide the Cluster Nodes strip on Overview.</span>
+          <h2 class="card-title">Cluster Nodes &amp; Dashboard Config (${(state.nodes || []).length})</h2>
+          <span class="card-meta">Configure command center title, node strip visibility, health probes, and declarative <code>dashboard.config.json</code>.</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${(state.nodes || []).some((n) => Boolean(n.healthUrl)) ? `<button type="button" class="btn btn-sm" data-action="probe-nodes">${navIcon('refresh', 12)} Check Health</button>` : ''}
           ${isMultiNode() ? `<button type="button" class="btn btn-sm" data-action="single-node-mode">Single-Node View</button>` : ''}
           <button type="button" class="btn btn-primary btn-sm" data-action="open-add-node">${navIcon('plus', 12)} Add Node</button>
         </div>
       </div>
+      <div class="form-grid" style="margin-bottom:14px">
+        <div class="form-field full">
+          <label class="form-label" for="s-title">Command Center Title</label>
+          <div style="display:flex;gap:8px">
+            <input id="s-title" class="form-input" maxlength="80" value="${escapeHtml(s.title || 'Homelab Command Center')}" />
+            <button type="button" class="btn btn-sm" data-action="save-title">Save</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="s-node-strip">Cluster Nodes Strip</label>
+          <select id="s-node-strip" class="form-select">
+            <option value="auto" ${(s.showNodeStrip || 'auto') === 'auto' ? 'selected' : ''}>Auto (show when 2+ nodes)</option>
+            <option value="always" ${s.showNodeStrip === 'always' ? 'selected' : ''}>Always show</option>
+            <option value="never" ${s.showNodeStrip === 'never' ? 'selected' : ''}>Always hide</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="s-node-badges">Tile Node Badges</label>
+          <select id="s-node-badges" class="form-select">
+            <option value="auto" ${(s.showNodeBadges || 'auto') === 'auto' ? 'selected' : ''}>Auto (show when 2+ nodes)</option>
+            <option value="always" ${s.showNodeBadges === 'always' ? 'selected' : ''}>Always show</option>
+            <option value="never" ${s.showNodeBadges === 'never' ? 'selected' : ''}>Always hide</option>
+          </select>
+        </div>
+      </div>
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Node</th><th>Hardware</th><th>Address</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
+        <thead><tr><th>Node</th><th>Hardware / Role</th><th>Address</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody>${(state.nodes || []).map((n) => {
           const online = n.status !== 'offline';
           const locked = n.isLocal && state.settings.safeMode !== false;
           return `
             <tr>
               <td><strong style="font-size:12.5px">${escapeHtml(n.name)}</strong>${n.isLocal ? ' <span class="pill sky" style="margin-left:4px">Local</span>' : ''}<div class="mono" style="font-size:10.5px;color:var(--text-muted)">${escapeHtml(n.hostname)}.local</div></td>
-              <td style="font-size:12px;color:var(--text-secondary)">${escapeHtml(n.hardware || 'Linux Host')}</td>
-              <td class="mono" style="font-size:11.5px">${escapeHtml(n.ip || 'DHCP')}</td>
+              <td style="font-size:12px;color:var(--text-secondary)">
+                <div>${escapeHtml(n.subtitle || n.hardware || 'Linux Host')}</div>
+                ${n.role ? `<div style="font-size:11px;color:var(--text-muted)">${escapeHtml(n.role)}</div>` : ''}
+              </td>
+              <td class="mono" style="font-size:11.5px">
+                <div>${escapeHtml(n.ip || 'DHCP')}</div>
+                ${n.healthUrl ? `<span class="pill sky" style="font-size:10px;padding:1px 6px;margin-top:3px" title="${escapeHtml(n.healthUrl)}">Health URL</span>` : ''}
+              </td>
               <td><span class="pill ${online ? 'ok' : ''}"><span class="dot ${online ? 'running' : 'stopped'}"></span>${online ? 'online' : 'offline'}</span></td>
               <td style="text-align:right"><div style="display:inline-flex;gap:6px">
                 <button type="button" class="btn btn-sm" data-action="toggle-node-status" data-id="${escapeHtml(n.id)}" data-status="${online ? 'offline' : 'online'}">${online ? 'Set Offline' : 'Set Online'}</button>
@@ -2259,6 +2441,16 @@ function settingsViewHtml() {
             </tr>`;
         }).join('')}</tbody>
       </table></div>
+      <details class="advanced-details" style="margin-top:14px">
+        <summary>Dashboard JSON Config (<code>dashboard.config.json</code>)</summary>
+        <p style="margin:6px 0 8px;font-size:12px;color:var(--text-secondary)">Portable declarative config for title, category order, <code>hiddenContainers</code>, nodes, and app overrides.</p>
+        <textarea id="dashboard-config-json" class="form-textarea mono" style="min-height:220px">${escapeHtml(exportClientConfigJson())}</textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button type="button" class="btn btn-primary btn-sm" data-action="apply-dashboard-config">Apply JSON Config</button>
+          <button type="button" class="btn btn-sm" data-action="copy-dashboard-config">${navIcon('copy', 12)} Copy JSON</button>
+          <a class="btn btn-sm" href="/api/config" download="dashboard.config.json">${navIcon('download', 12)} Download JSON</a>
+        </div>
+      </details>
     </section>
 
     <section class="card">
@@ -2489,6 +2681,11 @@ function renderModal() {
             <p style="margin:0;color:var(--text-secondary);font-size:13.5px;line-height:1.55">Run this command on Ubuntu, Debian, Fedora, Arch, or Raspberry Pi OS. On your first visit, HomeLab will guide you through creating your local admin login.</p>
             <div class="code-box"><code>${escapeHtml(cmd)}</code><button type="button" class="btn btn-primary btn-sm" data-action="copy-install-cmd">${navIcon('copy', 13)} Copy</button></div>
             <div class="spec-box"><div class="spec-label" style="margin-bottom:6px">Offline Install from Google Drive Archive</div><div class="mono" style="font-size:12px;color:var(--text-secondary)">sudo bash install.sh --tarball ./HomeLab-v1.0.tar.gz</div></div>
+            <details class="advanced-details">
+              <summary>Docker Compose (Read-Only <code>:ro</code> Auto-Discovery)</summary>
+              <pre class="mono" style="margin:8px 0 6px;padding:10px;border-radius:8px;background:var(--bg-inset);border:1px solid var(--border);font-size:11px;line-height:1.45;overflow-x:auto">${escapeHtml(COMPOSE_RO_SNIPPET)}</pre>
+              <button type="button" class="btn btn-sm" data-action="copy-compose-snippet">${navIcon('copy', 12)} Copy Compose YAML</button>
+            </details>
           </div>
           <div class="modal-foot"><a class="btn btn-sm" href="/releases/homelab.tar.gz">${navIcon('download', 13)} Download Tarball</a><button type="button" class="btn btn-primary btn-sm" data-action="close-modal">Done</button></div>
         </div>
@@ -2497,19 +2694,22 @@ function renderModal() {
   }
 
   if (m.type === 'app-drawer') {
-    const app = state.installedApps.find((a) => a.id === m.id);
+    const app = getLauncherApps().find((a) => a.id === m.id) || state.installedApps.find((a) => a.id === m.id);
     if (!app) { root.innerHTML = ''; return; }
     const node = getNodeById(app.nodeId);
-    const liveUrl = !state.hostInfo.isCloudPreview ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId) : '';
-    const displayUrl = liveUrl || `http://${(node?.hostname || state.settings.hostname)}.local:${app.hostPort}${app.webUiPath}`;
+    const liveUrl = !state.hostInfo.isCloudPreview
+      ? (getAppCardUrl(app) || (Number(app.hostPort) > 0 ? getAppLaunchUrl(app.hostPort, app.webUiPath, app.nodeId) : ''))
+      : '';
+    const displayUrl = liveUrl || app.url || `http://${(node?.hostname || state.settings.hostname)}.local:${app.hostPort}${app.webUiPath || '/'}`;
     root.innerHTML = `
       <div class="modal-backdrop" data-action="close-modal-bg">
         <div class="modal-window" role="dialog" aria-modal="true">
           <div class="modal-head">
-            <div style="display:flex;align-items:center;gap:12px">${appIconHtml(app.iconKey, app.accentColor, 38)}<div><h2 class="modal-title">${escapeHtml(app.name)}</h2><div class="card-meta mono">${liveUrl ? `<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--sky-hover);text-decoration:none">${escapeHtml(displayUrl)} ↗</a>` : escapeHtml(displayUrl)}${isMultiNode() && node ? ` · ${escapeHtml(node.name)}` : ''}</div></div></div>
+            <div style="display:flex;align-items:center;gap:12px">${appIconHtml(app.iconKey, app.accentColor, 38)}<div><h2 class="modal-title">${escapeHtml(app.name)}</h2><div class="card-meta mono">${liveUrl ? `<a href="${escapeHtml(liveUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--sky-hover);text-decoration:none">${escapeHtml(displayUrl)} ↗</a>` : escapeHtml(displayUrl)}${shouldShowNodeBadges() && node ? ` · ${escapeHtml(node.name)}` : ''}</div></div></div>
             <button type="button" class="icon-btn" data-action="close-modal">${navIcon('close', 17)}</button>
           </div>
           <div class="modal-body">
+            ${app.description ? `<p style="margin:0 0 12px;font-size:13px;color:var(--text-secondary);line-height:1.5">${escapeHtml(app.description)}</p>` : ''}
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px">
               <span class="pill ${app.status === 'running' ? 'ok' : ''}"><span class="dot ${escapeHtml(app.status)}"></span>${escapeHtml(app.status.toUpperCase())}</span>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2804,13 +3004,15 @@ function renderModal() {
   if (m.type === 'add-node') {
     root.innerHTML = `
       <div class="modal-backdrop" data-action="close-modal-bg">
-        <form id="add-node-form" class="modal-window" style="max-width:480px" role="dialog" aria-modal="true">
+        <form id="add-node-form" class="modal-window" style="max-width:500px" role="dialog" aria-modal="true">
           <div class="modal-head"><h2 class="modal-title">Add Cluster Node</h2><button type="button" class="icon-btn" data-action="close-modal">${navIcon('close', 17)}</button></div>
           <div class="modal-body"><div class="form-grid">
-            <div class="form-field"><label class="form-label" for="n-name">Node Label</label><input id="n-name" class="form-input" placeholder="Media Node" required maxlength="48" /></div>
-            <div class="form-field"><label class="form-label" for="n-host">Hostname</label><input id="n-host" class="form-input mono" placeholder="media-node" maxlength="48" /></div>
-            <div class="form-field full"><label class="form-label" for="n-hw">Hardware Summary</label><input id="n-hw" class="form-input" placeholder="6-Core · 16 GB · iGPU Transcode" maxlength="80" /></div>
-            <div class="form-field"><label class="form-label" for="n-ip">Local IP Address</label><input id="n-ip" class="form-input mono" placeholder="192.168.1.20" maxlength="45" /></div>
+            <div class="form-field"><label class="form-label" for="n-name">Node Label</label><input id="n-name" class="form-input" placeholder="Compute Node" required maxlength="48" /></div>
+            <div class="form-field"><label class="form-label" for="n-host">Hostname</label><input id="n-host" class="form-input mono" placeholder="compute" maxlength="48" /></div>
+            <div class="form-field full"><label class="form-label" for="n-subtitle">Hardware / Subtitle</label><input id="n-subtitle" class="form-input" placeholder="Intel N100 • 16GB RAM" maxlength="80" /></div>
+            <div class="form-field"><label class="form-label" for="n-role">Role</label><input id="n-role" class="form-input" placeholder="Containers &amp; Automation" maxlength="64" /></div>
+            <div class="form-field"><label class="form-label" for="n-ip">Local IP Address</label><input id="n-ip" class="form-input mono" placeholder="192.168.1.11" maxlength="45" /></div>
+            <div class="form-field"><label class="form-label" for="n-health">Health URL (optional)</label><input id="n-health" class="form-input mono" placeholder="http://192.168.1.11:8080/health" maxlength="300" /></div>
             <div class="form-field"><label class="form-label" for="n-status">Status</label><select id="n-status" class="form-select"><option value="online">Online</option><option value="offline">Offline</option></select></div>
           </div></div>
           <div class="modal-foot"><button type="button" class="btn" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Add Node</button></div>
@@ -3426,14 +3628,27 @@ document.addEventListener('click', async (e) => {
         renderView();
         break;
       case 'refresh-docker':
-        await loadDockerContainers();
-        toast('Host Docker containers refreshed.');
+        await loadDockerContainers(true);
+        toast('Docker auto-discovery refreshed.');
+        break;
+      case 'toggle-hide-container': {
+        const cName = target.dataset.name;
+        const hide = target.dataset.hidden !== '0';
+        state.openMenuAppId = null;
+        await api.setContainerHidden(cName, hide);
+        await refreshState();
+        toast(hide ? `Hidden "${cName}" from Command Center.` : `Restored "${cName}" to Command Center.`);
+        break;
+      }
+      case 'copy-compose-snippet':
+        await navigator.clipboard?.writeText(COMPOSE_RO_SNIPPET);
+        toast('Docker Compose (:ro) snippet copied!');
         break;
       case 'docker-action': {
         const name = target.dataset.name;
         const act = target.dataset.cmd;
         await api.dockerContainerAction(name, act);
-        await loadDockerContainers();
+        await loadDockerContainers(true);
         toast(`${name} -> ${act}`);
         break;
       }
@@ -3452,7 +3667,7 @@ document.addEventListener('click', async (e) => {
           confirmLabel: 'Remove Container',
           onConfirm: async () => {
             await api.dockerContainerAction(name, 'rm');
-            await loadDockerContainers();
+            await loadDockerContainers(true);
             toast(`Removed container "${name}".`);
           },
         });
@@ -3465,6 +3680,41 @@ document.addEventListener('click', async (e) => {
         await api.updateSettings({ hostname: h });
         await refreshState();
         toast(`Hostname set to ${h}.local`);
+        break;
+      }
+      case 'save-title': {
+        const title = document.getElementById('s-title')?.value?.trim() || 'Homelab Command Center';
+        await api.updateSettings({ title });
+        await refreshState();
+        toast(`Command Center title updated.`);
+        break;
+      }
+      case 'probe-nodes': {
+        const res = await api.probeNodes();
+        await refreshState();
+        toast(res.simulated
+          ? 'Health probe simulated (LAN probes activate on self-hosted installs).'
+          : `Probed ${res.probed || 0} node health endpoint${res.probed === 1 ? '' : 's'}.`);
+        break;
+      }
+      case 'apply-dashboard-config': {
+        const raw = document.getElementById('dashboard-config-json')?.value || '';
+        let parsed;
+        try {
+          parsed = JSON.parse(raw);
+        } catch (parseErr) {
+          toast(`Invalid JSON: ${parseErr.message}`);
+          break;
+        }
+        await api.saveConfig(parsed);
+        await refreshState();
+        toast('Dashboard JSON config applied (recovery point saved).');
+        break;
+      }
+      case 'copy-dashboard-config': {
+        const txt = document.getElementById('dashboard-config-json')?.value || exportClientConfigJson();
+        await navigator.clipboard?.writeText(txt);
+        toast('dashboard.config.json copied to clipboard!');
         break;
       }
       case 'select-node': {
@@ -3486,7 +3736,7 @@ document.addEventListener('click', async (e) => {
       }
       case 'delete-node': {
         const nodeName = target.dataset.name || 'node';
-        openConfirm({
+        openConfirmModal({
           title: `Remove Node "${nodeName}"?`,
           message: 'Any apps assigned to this node will be moved to your primary local node. A recovery point is saved first.',
           confirmLabel: 'Remove Node',
@@ -3501,7 +3751,7 @@ document.addEventListener('click', async (e) => {
       case 'single-node-mode': {
         const remotes = (state.nodes || []).filter((n) => !n.isLocal);
         if (!remotes.length) break;
-        openConfirm({
+        openConfirmModal({
           title: 'Switch to Single-Node View?',
           message: `This removes ${remotes.length} secondary node${remotes.length === 1 ? '' : 's'} and moves their apps to your local primary node. The Cluster Nodes strip hides automatically when only 1 node is configured.`,
           confirmLabel: 'Use Single Node',
@@ -3565,6 +3815,8 @@ document.addEventListener('change', async (e) => {
     else if (t.dataset.jobToggle) { await api.updateJob(t.dataset.jobToggle, { enabled: t.checked }); await refreshState(); }
     else if (t.id === 's-clock') { await api.updateSettings({ clockFormat: t.value }); await refreshState(); }
     else if (t.id === 's-search') { await api.updateSettings({ searchEngine: t.value }); await refreshState(); }
+    else if (t.id === 's-node-strip') { await api.updateSettings({ showNodeStrip: t.value }); await refreshState(); toast('Node strip visibility updated.'); }
+    else if (t.id === 's-node-badges') { await api.updateSettings({ showNodeBadges: t.value }); await refreshState(); toast('Tile node badge visibility updated.'); }
     else if (t.id === 's-opacity') { await api.updateSettings({ backdropOpacity: Number(t.value) }); applyBackdrop(); }
     else if (t.id === 'vault-upload-input') {
       const f = t.files?.[0]; t.value = '';
@@ -3842,11 +4094,15 @@ document.addEventListener('submit', async (e) => {
       }
     } else if (f.id === 'add-node-form') {
       e.preventDefault();
+      const subtitle = document.getElementById('n-subtitle').value.trim();
       const created = await api.addNode({
         name: document.getElementById('n-name').value.trim(),
         hostname: document.getElementById('n-host').value.trim(),
-        hardware: document.getElementById('n-hw').value.trim(),
+        subtitle,
+        hardware: subtitle,
+        role: document.getElementById('n-role').value.trim(),
         ip: document.getElementById('n-ip').value.trim(),
+        healthUrl: document.getElementById('n-health').value.trim(),
         status: document.getElementById('n-status').value,
       });
       state.modal = null;

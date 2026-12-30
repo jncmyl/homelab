@@ -309,9 +309,10 @@ systemctl enable --now homelab.service
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 LAN_IP="${LAN_IP:-127.0.0.1}"
 
+INSTALLED_VER="$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version||'1.4.0')}catch{console.log('1.4.0')}" "${INSTALL_DIR}/package.json")"
 echo ""
 echo "========================================================"
-echo "  HomeLab v1.2.0 is running as non-root '${SERVICE_USER}'!"
+echo "  HomeLab v${INSTALLED_VER} is running as non-root '${SERVICE_USER}'!"
 echo "  Open in browser : http://${LAN_IP}:${PORT}"
 echo "  Bind address    : ${BIND_HOST}"
 echo "  Live Docker     : ${DOCKER_STATUS}"

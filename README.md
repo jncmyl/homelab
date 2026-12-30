@@ -104,6 +104,40 @@ npm run release                      # Validates code, rebuilds tarballs, writes
 
 ---
 
+## Docker Compose (Optional Read-Only Auto-Discovery)
+
+Mount `/var/run/docker.sock` **read-only (`:ro`)** to auto-detect running containers, map well-known images (Jellyfin, Plex, Home Assistant, Immich, Pi-hole, AdGuard Home, Sonarr, Radarr, Ollama, and more), and merge overrides from `dashboard.config.json`:
+
+```yaml
+services:
+  homelab:
+    image: node:22-alpine
+    container_name: homelab
+    working_dir: /app
+    command: node server.js
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - HOMELAB_HOST=0.0.0.0
+      - HOMELAB_DATA_DIR=/var/lib/homelab
+      - HOMELAB_STORAGE_ROOT=/srv/homelab
+      - DOCKER_SOCKET_PATH=/var/run/docker.sock
+    volumes:
+      - ./:/app:ro
+      - ./homelab-data:/var/lib/homelab
+      - ./homelab-vault:/srv/homelab
+      - ./dashboard.config.json:/var/lib/homelab/dashboard.config.json:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+```
+
+- **Graceful fallback:** If `/var/run/docker.sock` is not mounted or permission is denied, HomeLab stays online automatically in **Interactive Preview / Demo** mode with sample data.
+- **Safe Mode protection:** When **Safe Mode ON** is enabled (default), direct Docker socket controls (start/stop/restart/remove) are hidden in the UI and blocked (`HTTP 403`) on the backend. Discovery reads strictly over `GET` endpoints.
+- **Filtering & overrides (`dashboard.config.json`):** Add `"hiddenContainers": ["postgres", "redis", "*_ml"]` or set `"hidden": true` on an app entry to hide helper/sidecar containers, and override `name`, `url`, `icon`, `category`, or `nodeId` per app while keeping multi-node `nodes` intact.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Purpose |
@@ -114,6 +148,8 @@ npm run release                      # Validates code, rebuilds tarballs, writes
 | `HOMELAB_TRUST_PROXY` | `0` (`1` with `--trust-proxy`) | Trust `X-Forwarded-For` / `X-Forwarded-Proto` from non-loopback proxies |
 | `HOMELAB_TTYD_PORT` | `7681` | Localhost port for `homelab-ttyd.service` PTY backend |
 | `HOMELAB_DISABLE_TERMINAL` | `0` (`1` with `--no-terminal`) | Force Safe Command Runner even if `ttyd` is running |
+| `DOCKER_SOCKET_PATH` | `/var/run/docker.sock` | Optional read-only Docker Engine Unix socket for container auto-discovery |
+| `HOMELAB_CONFIG_FILE` | auto (`dashboard.config.json`) | Optional path to declarative `dashboard.config.json` |
 | `HOMELAB_UPDATE_URL` | hosted preview URL | Release server base URL for update checks & `homelab-update` |
 | `HOMELAB_DATA_DIR` | `./homelab-data` (`/var/lib/homelab`) | Local `state.json`, `auth.json`, and `snapshots/` |
 | `HOMELAB_STORAGE_ROOT` | `./homelab-vault` (`/srv/homelab`) | Real vault file root for Shares & Files |

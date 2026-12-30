@@ -78,6 +78,7 @@ export function appIconHtml(iconKey, accentColor, size = 42) {
       sym = '<path d="M5 11.5 12 5l7 6.5V19H5v-7.5z" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/><circle cx="12" cy="14" r="1.8" fill="#fff"/>';
       break;
     case 'pihole':
+    case 'adguard':
     case 'adguard-home':
       sym = '<path d="M12 4.5l6.5 2.8v4.8c0 4.2-2.7 7-6.5 8.4-3.8-1.4-6.5-4.2-6.5-8.4V7.3L12 4.5z" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/>';
       break;
@@ -108,6 +109,9 @@ export function appIconHtml(iconKey, accentColor, size = 42) {
       break;
     case 'open-webui':
       sym = '<path d="M5 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-6l-4 3v-3H7a2 2 0 0 1-2-2V7z" stroke="#fff" stroke-width="2" fill="none" stroke-linejoin="round"/><circle cx="9.5" cy="10.5" r="1" fill="#fff"/><circle cx="14.5" cy="10.5" r="1" fill="#fff"/>';
+      break;
+    case 'ollama':
+      sym = '<circle cx="12" cy="12" r="4" stroke="#fff" stroke-width="2" fill="none"/><path d="M12 4.5v2.2M12 17.3v2.2M4.5 12h2.2M17.3 12h2.2M6.7 6.7l1.6 1.6M15.7 15.7l1.6 1.6M17.3 6.7l-1.6 1.6M8.3 15.7l-1.6 1.6" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/>';
       break;
     case 'n8n':
       sym = '<circle cx="6.5" cy="12" r="2.2" stroke="#fff" stroke-width="2" fill="none"/><circle cx="17.5" cy="8" r="2.2" stroke="#fff" stroke-width="2" fill="none"/><circle cx="17.5" cy="16" r="2.2" stroke="#fff" stroke-width="2" fill="none"/><path d="M8.7 11.5 15.3 8.5M8.7 12.5l6.6 3" stroke="#fff" stroke-width="1.9"/>';

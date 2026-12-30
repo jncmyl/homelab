@@ -29,20 +29,25 @@ import {
   controlHostContainer,
   deployComposeStack,
   detectDocker,
+  getDockerStatus,
   getHostContainerLogs,
   inspectHostDisks,
   isComposeAvailable,
   isDockerAvailable,
+  isDockerCliAvailable,
   listHostContainers,
   removeComposeStack,
 } from './lib/dockerBridge.js';
+import { mergeDiscoveredContainers } from './lib/dockerDiscovery.js';
 import {
   addLog,
+  applyDashboardConfig,
   computePoolStats,
   createSnapshot,
   createVaultFolder,
   DATA_DIR,
   deleteVaultItem,
+  exportDashboardConfig,
   findNextFreePort,
   generateComposeYaml,
   listSnapshots,
@@ -52,11 +57,15 @@ import {
   MERGE_POLICIES,
   readVaultFile,
   renameVaultItem,
+  resolveConfigFilePath,
   resolveVaultPath,
   restoreSnapshot,
+  sanitizeHttpUrl,
   saveState,
   STORAGE_MODES,
   STORAGE_ROOT,
+  syncExternalConfigIfChanged,
+  writeDashboardConfigFileBestEffort,
   writeVaultFile,
 } from './lib/store.js';
 
@@ -323,7 +332,7 @@ async function getResourcesBreakdown() {
 
   let topDockerCpu = [];
   let topDockerMem = [];
-  if (isDockerAvailable()) {
+  if (isDockerCliAvailable()) {
     try {
       const { stdout } = await execFileAsync(
         'docker',
@@ -459,6 +468,27 @@ tsTimer.unref?.();
 sampleMetrics();
 const samplerTimer = setInterval(sampleMetrics, 2000);
 samplerTimer.unref?.();
+
+async function computeDockerDiscovery(s, { force = false } = {}) {
+  await detectDocker(force);
+  const dockerStatus = getDockerStatus();
+  let containers = [];
+  if (dockerStatus.socketAvailable || dockerStatus.cliAvailable) {
+    const listed = await listHostContainers({ force });
+    if (listed.available && Array.isArray(listed.containers)) {
+      containers = listed.containers;
+    } else if (!listed.available && listed.reason) {
+      dockerStatus.socketAvailable = false;
+      dockerStatus.reason = listed.reason;
+    }
+  }
+  return mergeDiscoveredContainers({
+    containers,
+    state: s,
+    dockerStatus,
+    safeMode: s?.settings?.safeMode !== false,
+  });
+}
 
 let parityTimer = null;
 let moverTimer = null;
@@ -865,7 +895,9 @@ async function execTerminal(rawCmd, cwd = '/') {
       if (['start', 'stop', 'restart'].includes(sub)) {
         app.status = sub === 'stop' ? 'stopped' : 'running';
         app.updatedAt = Date.now();
-        await controlHostContainer(app.name, sub);
+        if (!safeMode && isDockerCliAvailable()) {
+          await controlHostContainer(app.name, sub);
+        }
         addLog('info', 'docker', `Container ${app.name} ${sub}.`);
         saveState(s);
         return { cwd, tone: 'success', output: `${app.name} -> ${app.status}` };
@@ -880,7 +912,9 @@ async function execTerminal(rawCmd, cwd = '/') {
         }
         createSnapshot(`Before removing ${app.name}`);
         s.installedApps = s.installedApps.filter((a) => a.id !== app.id);
-        await controlHostContainer(app.name, 'rm');
+        if (!safeMode && isDockerCliAvailable()) {
+          await controlHostContainer(app.name, 'rm');
+        }
         addLog('warning', 'docker', `Removed ${app.name}.`);
         saveState(s);
         return { cwd, output: `Removed ${app.name} (recovery point saved).` };
@@ -1111,10 +1145,27 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/state') {
       const s = loadState();
+      syncExternalConfigIfChanged(s);
+      const discovery = await computeDockerDiscovery(s);
+      const cfgPath = resolveConfigFilePath();
       return sendJson(res, 200, {
         ...s,
         catalog: APP_CATALOG,
-        dockerAvailable: isDockerAvailable(),
+        overviewApps: discovery.apps,
+        dockerDiscovery: {
+          mode: discovery.mode,
+          reason: discovery.reason,
+          socketPath: discovery.socketPath,
+          socketAvailable: discovery.socketAvailable,
+          readOnly: discovery.readOnly,
+          canControl: discovery.canControl,
+          discoveredCount: discovery.discoveredCount,
+          visibleDiscoveredCount: discovery.visibleDiscoveredCount,
+          hiddenCount: discovery.hiddenCount,
+          configFile: cfgPath ? path.basename(cfgPath) : null,
+        },
+        dockerAvailable: discovery.mode === 'live',
+        dockerContainers: discovery.containers,
         snapshots: listSnapshots(),
         hostInfo: {
           version: APP_VERSION,
@@ -1123,8 +1174,10 @@ const server = http.createServer(async (req, res) => {
           storageRoot: STORAGE_ROOT,
           installOrigin: requestOrigin(req),
           isCloudPreview: Boolean(process.env.K_SERVICE) && !isAuthEnabled(),
+          isDemoFallback: Boolean(process.env.K_SERVICE) || discovery.mode !== 'live',
           terminalAvailable: await probeTerminalAvailable(),
-          dockerAvailable: isDockerAvailable(),
+          dockerAvailable: discovery.mode === 'live',
+          dockerCanControl: discovery.canControl,
           composeAvailable: isComposeAvailable(),
         },
       });
@@ -1137,6 +1190,16 @@ const server = http.createServer(async (req, res) => {
         s.settings.hostname = String(body.hostname).trim().slice(0, 64) || 'homelab';
         const localNode = (s.nodes || []).find((n) => n.isLocal);
         if (localNode) localNode.hostname = s.settings.hostname;
+      }
+      if (body.title !== undefined) {
+        const t = String(body.title || '').trim().slice(0, 80);
+        if (t) s.settings.title = t;
+      }
+      if (['auto', 'always', 'never'].includes(body.showNodeStrip)) s.settings.showNodeStrip = body.showNodeStrip;
+      if (['auto', 'always', 'never'].includes(body.showNodeBadges)) s.settings.showNodeBadges = body.showNodeBadges;
+      if (Array.isArray(body.defaultCategoryOrder)) {
+        const cleanOrder = body.defaultCategoryOrder.map((c) => String(c || '').trim().slice(0, 48)).filter(Boolean).slice(0, 24);
+        if (cleanOrder.length) s.settings.defaultCategoryOrder = cleanOrder;
       }
       if (body.backdrop) s.settings.backdrop = String(body.backdrop).slice(0, 64);
       if (body.backdropOpacity !== undefined) s.settings.backdropOpacity = Math.max(0.05, Math.min(1.0, Number(body.backdropOpacity)));
@@ -1153,15 +1216,85 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, s.settings);
     }
 
-    // Cluster Nodes CRUD
+    // Portable Declarative Dashboard Config (dashboard.config.json)
+    if (req.method === 'GET' && pathname === '/api/config') {
+      const s = loadState();
+      syncExternalConfigIfChanged(s);
+      return sendJson(res, 200, exportDashboardConfig(s), {
+        'Content-Disposition': 'inline; filename="dashboard.config.json"',
+      });
+    }
+    if (req.method === 'PUT' && pathname === '/api/config') {
+      const body = await readJsonBody(req);
+      const s = loadState();
+      createSnapshot('Before Dashboard Config Update');
+      try {
+        applyDashboardConfig(s, body);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message || 'Invalid config payload.' });
+      }
+      s._hasExternalConfig = true;
+      addLog('success', 'config', 'Updated dashboard configuration.');
+      saveState(s);
+      writeDashboardConfigFileBestEffort(s);
+      return sendJson(res, 200, { ok: true, config: exportDashboardConfig(s) });
+    }
+
+    // Cluster Nodes CRUD & Safe LAN Health Probe
     if (req.method === 'GET' && pathname === '/api/nodes') {
       const s = loadState();
       return sendJson(res, 200, { nodes: s.nodes || [] });
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/probe') {
+      const s = loadState();
+      const nodes = Array.isArray(s.nodes) ? s.nodes : [];
+      if (process.env.K_SERVICE) {
+        return sendJson(res, 200, { simulated: true, nodes });
+      }
+      const isPrivateProbeHost = (host) => {
+        const h = String(host || '').toLowerCase();
+        if (!h || h === 'metadata.google.internal' || h.startsWith('169.254.')) return false;
+        if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local')) return true;
+        const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (!m) return false;
+        const [a, b] = [Number(m[1]), Number(m[2])];
+        if (a === 10) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 100 && b >= 64 && b <= 127) return true;
+        return false;
+      };
+      let probed = 0;
+      for (const n of nodes) {
+        const safeUrl = sanitizeHttpUrl(n.healthUrl || '');
+        if (!safeUrl) continue;
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(safeUrl);
+        } catch {
+          continue;
+        }
+        if (!isPrivateProbeHost(parsedUrl.hostname)) continue;
+        probed += 1;
+        try {
+          const r = await fetch(safeUrl, { signal: AbortSignal.timeout(2000) });
+          n.status = r.ok ? 'online' : 'offline';
+        } catch {
+          n.status = 'offline';
+        }
+      }
+      if (probed > 0) saveState(s);
+      return sendJson(res, 200, { simulated: false, probed, nodes });
     }
     if (req.method === 'POST' && pathname === '/api/nodes') {
       const body = await readJsonBody(req);
       const name = String(body.name || '').trim().slice(0, 48);
       if (!name) return sendJson(res, 400, { error: 'Node name is required.' });
+      const rawHealth = String(body.healthUrl || '').trim();
+      const healthUrl = sanitizeHttpUrl(rawHealth);
+      if (rawHealth && !healthUrl) {
+        return sendJson(res, 400, { error: 'Health URL must start with http:// or https://.' });
+      }
       const s = loadState();
       if (!Array.isArray(s.nodes)) s.nodes = [];
       const rawHost = String(body.hostname || name)
@@ -1170,12 +1303,16 @@ const server = http.createServer(async (req, res) => {
         .replace(/[^a-z0-9-]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 48) || 'node';
+      const sub = String(body.subtitle !== undefined ? body.subtitle : (body.hardware || 'Linux Host')).trim().slice(0, 80) || 'Linux Host';
       const node = {
         id: makeId('node'),
         name,
         hostname: rawHost,
-        hardware: String(body.hardware || 'Linux Host').trim().slice(0, 80) || 'Linux Host',
+        subtitle: sub,
+        hardware: sub,
         ip: String(body.ip || '').trim().slice(0, 45),
+        role: String(body.role || '').trim().slice(0, 64),
+        healthUrl,
         status: body.status === 'offline' ? 'offline' : 'online',
         isLocal: false,
       };
@@ -1206,7 +1343,20 @@ const server = http.createServer(async (req, res) => {
             .slice(0, 48);
           if (rawHost) node.hostname = rawHost;
         }
-        if (body.hardware !== undefined) node.hardware = String(body.hardware).trim().slice(0, 80) || 'Linux Host';
+        if (body.subtitle !== undefined || body.hardware !== undefined) {
+          const sub = String(body.subtitle !== undefined ? body.subtitle : body.hardware).trim().slice(0, 80) || 'Linux Host';
+          node.subtitle = sub;
+          node.hardware = sub;
+        }
+        if (body.role !== undefined) node.role = String(body.role || '').trim().slice(0, 64);
+        if (body.healthUrl !== undefined) {
+          const rawHealth = String(body.healthUrl || '').trim();
+          const cleanHealth = sanitizeHttpUrl(rawHealth);
+          if (rawHealth && !cleanHealth) {
+            return sendJson(res, 400, { error: 'Health URL must start with http:// or https://.' });
+          }
+          node.healthUrl = cleanHealth;
+        }
         if (body.ip !== undefined) node.ip = String(body.ip).trim().slice(0, 45);
         if (body.status === 'online' || body.status === 'offline') node.status = body.status;
         addLog('info', 'cluster', `Updated node "${node.name}" (${node.status}).`);
@@ -1705,13 +1855,52 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { deleted: item.id });
     }
 
-    // Live Host Docker Management (requires --with-docker / Docker socket access)
+    // Read-Only Docker Socket Auto-Discovery & Safe-Mode-Gated Container Management
+    if (req.method === 'GET' && pathname === '/api/docker/discovered') {
+      const s = loadState();
+      syncExternalConfigIfChanged(s);
+      const force = reqUrl.searchParams.get('force') === '1';
+      const discovery = await computeDockerDiscovery(s, { force });
+      return sendJson(res, 200, discovery);
+    }
+
+    if (req.method === 'POST' && pathname === '/api/docker/hidden') {
+      const body = await readJsonBody(req);
+      const rawName = String(body.name || '').trim().slice(0, 80);
+      if (!rawName) return sendJson(res, 400, { error: 'Container name or pattern is required.' });
+      const hide = body.hidden !== false;
+      const s = loadState();
+      if (!Array.isArray(s.hiddenContainers)) s.hiddenContainers = [];
+      const lower = rawName.toLowerCase();
+      if (hide) {
+        if (!s.hiddenContainers.some((h) => String(h).toLowerCase() === lower)) {
+          if (s.hiddenContainers.length >= 100) {
+            return sendJson(res, 400, { error: 'Maximum of 100 hidden container entries reached.' });
+          }
+          s.hiddenContainers.push(rawName);
+        }
+        addLog('info', 'docker', `Hidden container "${rawName}" from Command Center.`);
+      } else {
+        s.hiddenContainers = s.hiddenContainers.filter((h) => String(h).toLowerCase() !== lower);
+        addLog('info', 'docker', `Restored container "${rawName}" to Command Center.`);
+      }
+      saveState(s);
+      writeDashboardConfigFileBestEffort(s);
+      return sendJson(res, 200, { ok: true, hiddenContainers: s.hiddenContainers });
+    }
+
     if (req.method === 'GET' && pathname === '/api/docker/containers') {
-      const result = await listHostContainers();
+      const s = loadState();
+      const force = reqUrl.searchParams.get('force') === '1';
+      const discovery = await computeDockerDiscovery(s, { force });
       return sendJson(res, 200, {
-        available: result.available,
+        available: discovery.mode === 'live',
+        mode: discovery.mode,
+        reason: discovery.reason,
+        readOnly: discovery.readOnly,
+        canControl: discovery.canControl,
         composeAvailable: isComposeAvailable(),
-        containers: result.containers,
+        containers: discovery.containers,
       });
     }
 
@@ -1734,12 +1923,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'Action must be start, stop, restart, or rm.' });
       }
       const s = loadState();
-      if (action === 'rm' && s.settings.safeMode !== false) {
-        const list = await listHostContainers();
-        const target = list.containers.find((c) => c.name === cName);
-        if (target && target.state === 'running') {
-          return sendJson(res, 403, { error: 'Safe Mode: stop this running container first (or turn off Safe Mode) before removing it.' });
-        }
+      if (s.settings.safeMode !== false) {
+        return sendJson(res, 403, {
+          error: 'Safe Mode is ON: direct Docker socket controls (start/stop/restart/remove) are disabled. Turn Safe Mode OFF in Settings for advanced container control.',
+        });
+      }
+      await detectDocker();
+      if (!isDockerCliAvailable()) {
+        return sendJson(res, 403, {
+          error: 'Docker socket is mounted in read-only discovery mode (:ro). Container control is disabled.',
+        });
       }
       const out = await controlHostContainer(cName, action);
       if (!out.ok) {
@@ -1758,7 +1951,7 @@ const server = http.createServer(async (req, res) => {
       const nodesList = Array.isArray(s.nodes) ? s.nodes : [];
       const defaultNode = nodesList.find((n) => n.isLocal) || nodesList[0] || null;
       const requestedNode = body.nodeId ? nodesList.find((n) => n.id === String(body.nodeId)) : null;
-      const nodeId = requestedNode ? requestedNode.id : (defaultNode ? defaultNode.id : 'node_primary');
+      const nodeId = requestedNode ? requestedNode.id : (defaultNode ? defaultNode.id : 'primary');
       const requestedPort = Math.max(1, Math.min(65535, Math.round(Number(body.hostPort) || 8080)));
       const portCheck = findNextFreePort(requestedPort, null, nodeId);
       if (portCheck.conflict && !body.forcePort) {
@@ -1785,13 +1978,17 @@ const server = http.createServer(async (req, res) => {
         catalogId: String(body.catalogId || 'custom').slice(0, 60),
         nodeId,
         name: cleanName,
+        url: sanitizeHttpUrl(body.url || ''),
+        description: String(body.description || '').trim().slice(0, 140),
         containerName: stackSlug,
+        hidden: false,
+        isDemoSample: false,
         stackSlug,
         image: String(body.image || 'nginx').slice(0, 200),
         tag: String(body.tag || 'latest').slice(0, 60),
-        iconKey: String(body.iconKey || 'container').slice(0, 60),
+        iconKey: String(body.icon || body.iconKey || 'container').slice(0, 60),
         accentColor: String(body.accentColor || '#0EA5E9').slice(0, 20),
-        category: String(body.category || 'Custom').slice(0, 40),
+        category: String(body.category || 'Custom').slice(0, 48),
         status: 'running',
         hostPort,
         containerPort,
@@ -1812,7 +2009,7 @@ const server = http.createServer(async (req, res) => {
         installedAt: now,
         updatedAt: now,
       };
-      if (!process.env.K_SERVICE && isDockerAvailable() && isComposeAvailable()) {
+      if (!process.env.K_SERVICE && isDockerCliAvailable() && isComposeAvailable()) {
         app.dockerManaged = true;
         const deployRes = await deployComposeStack(stackSlug, app.composeYaml, STORAGE_ROOT);
         app.dockerDeployed = deployRes.ok;
@@ -1876,9 +2073,23 @@ const server = http.createServer(async (req, res) => {
           app.hostPort = requestedPort;
         }
         if (targetNodeId) app.nodeId = targetNodeId;
+        if (body.url !== undefined) app.url = sanitizeHttpUrl(body.url);
+        if (body.description !== undefined) app.description = String(body.description || '').trim().slice(0, 140);
+        if (body.hidden !== undefined) app.hidden = Boolean(body.hidden);
+        if (body.category !== undefined) {
+          const cat = String(body.category || '').trim().slice(0, 48);
+          if (cat) app.category = cat;
+        }
+        if (body.icon !== undefined || body.iconKey !== undefined) {
+          const ik = String(body.icon !== undefined ? body.icon : body.iconKey).trim().slice(0, 60);
+          if (ik) app.iconKey = ik;
+        }
+        app.isDemoSample = false;
         if (['running', 'stopped', 'restarting'].includes(body.status)) {
           app.status = body.status;
-          await controlHostContainer(app.containerName || app.name, body.status === 'stopped' ? 'stop' : body.status === 'restarting' ? 'restart' : 'start');
+          if (s.settings.safeMode === false && isDockerCliAvailable()) {
+            await controlHostContainer(app.containerName || app.name, body.status === 'stopped' ? 'stop' : body.status === 'restarting' ? 'restart' : 'start');
+          }
           addLog('info', 'docker', `${app.name} state -> ${app.status}.`);
         }
         if (body.networkMode) app.networkMode = body.networkMode === 'host' ? 'host' : 'bridge';
@@ -1896,10 +2107,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') {
         createSnapshot(`Before uninstalling ${app.name}`);
         s.installedApps = s.installedApps.filter((a) => a.id !== app.id);
-        if (app.dockerManaged && app.stackSlug && isDockerAvailable() && isComposeAvailable()) {
-          await removeComposeStack(app.stackSlug, STORAGE_ROOT);
-        } else {
-          await controlHostContainer(app.containerName || app.name, 'rm');
+        if (s.settings.safeMode === false && isDockerCliAvailable()) {
+          if (app.dockerManaged && app.stackSlug && isComposeAvailable()) {
+            await removeComposeStack(app.stackSlug, STORAGE_ROOT);
+          } else {
+            await controlHostContainer(app.containerName || app.name, 'rm');
+          }
         }
         addLog('warning', 'docker', `Uninstalled ${app.name}.`);
         saveState(s);

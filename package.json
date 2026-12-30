@@ -1,7 +1,7 @@
 {
   "name": "homelab",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "HomeLab — Unified Unraid, OpenMediaVault, and CasaOS hybrid personal cloud & NAS dashboard",
   "type": "module",
   "scripts": {

@@ -41,10 +41,13 @@ export const api = {
 
   // Settings & Recovery
   updateSettings: (body) => request('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  getConfig: () => request('/api/config'),
+  saveConfig: (body) => request('/api/config', { method: 'PUT', body: JSON.stringify(body) }),
   listNodes: () => request('/api/nodes'),
   addNode: (body) => request('/api/nodes', { method: 'POST', body: JSON.stringify(body) }),
   updateNode: (id, body) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteNode: (id) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  probeNodes: () => request('/api/nodes/probe', { method: 'POST' }),
   importBackup: (body) => request('/api/backup/import', { method: 'POST', body: JSON.stringify(body) }),
   listSnapshots: () => request('/api/snapshots'),
   createSnapshot: (label) => request('/api/snapshots', { method: 'POST', body: JSON.stringify({ label }) }),
@@ -69,7 +72,9 @@ export const api = {
   unmountRemoteShare: (id) => request(`/api/remote-shares/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // Apps & Live Host Docker
-  listDockerContainers: () => request('/api/docker/containers'),
+  getDiscoveredApps: (force = false) => request(`/api/docker/discovered${force ? '?force=1' : ''}`),
+  setContainerHidden: (name, hidden = true) => request('/api/docker/hidden', { method: 'POST', body: JSON.stringify({ name, hidden }) }),
+  listDockerContainers: (force = false) => request(`/api/docker/containers${force ? '?force=1' : ''}`),
   dockerContainerAction: (name, action) => request(`/api/docker/containers/${encodeURIComponent(name)}/action`, { method: 'POST', body: JSON.stringify({ action }) }),
   getDockerContainerLogs: (name) => request(`/api/docker/containers/${encodeURIComponent(name)}/logs`),
   installApp: (body) => request('/api/apps', { method: 'POST', body: JSON.stringify(body) }),

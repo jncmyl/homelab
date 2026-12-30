@@ -29,6 +29,7 @@ const jsFiles = [
   'lib/auth.js',
   'lib/store.js',
   'lib/dockerBridge.js',
+  'lib/dockerDiscovery.js',
   'data/catalog.js',
   'public/js/icons.js',
   'public/js/composeParser.js',
