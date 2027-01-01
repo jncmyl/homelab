@@ -37,6 +37,7 @@ import {
   isDockerCliAvailable,
   listHostContainers,
   removeComposeStack,
+  validateSafeComposeYaml,
 } from './lib/dockerBridge.js';
 import { mergeDiscoveredContainers } from './lib/dockerDiscovery.js';
 import {
@@ -1077,6 +1078,34 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, username: result.username });
     }
 
+    const isMutatingMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    if (pathname.startsWith('/api/') && isMutatingMethod) {
+      const expectedOrigin = requestOrigin(req);
+      const rawOrigin = req.headers.origin;
+      const rawReferer = req.headers.referer;
+      if (rawOrigin) {
+        try {
+          if (new URL(String(rawOrigin)).origin !== expectedOrigin) {
+            return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
+          }
+        } catch {
+          return sendJson(res, 403, { error: 'Invalid Origin header.' });
+        }
+      } else if (rawReferer) {
+        try {
+          if (new URL(String(rawReferer)).origin !== expectedOrigin) {
+            return sendJson(res, 403, { error: 'Cross-origin referer blocked.' });
+          }
+        } catch {
+          return sendJson(res, 403, { error: 'Invalid Referer header.' });
+        }
+      }
+      const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (ctype && ['text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data'].includes(ctype)) {
+        return sendJson(res, 415, { error: 'Unsupported Content-Type; use application/json.' });
+      }
+    }
+
     if (req.method === 'POST' && pathname === '/api/auth/logout') {
       destroySession(req);
       clearSessionCookie(res);
@@ -1254,7 +1283,7 @@ const server = http.createServer(async (req, res) => {
       const isPrivateProbeHost = (host) => {
         const h = String(host || '').toLowerCase();
         if (!h || h === 'metadata.google.internal' || h.startsWith('169.254.')) return false;
-        if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.local')) return true;
+        if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' || h.endsWith('.local')) return true;
         const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
         if (!m) return false;
         const [a, b] = [Number(m[1]), Number(m[2])];
@@ -1277,7 +1306,7 @@ const server = http.createServer(async (req, res) => {
         if (!isPrivateProbeHost(parsedUrl.hostname)) continue;
         probed += 1;
         try {
-          const r = await fetch(safeUrl, { signal: AbortSignal.timeout(2000) });
+          const r = await fetch(safeUrl, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
           n.status = r.ok ? 'online' : 'offline';
         } catch {
           n.status = 'offline';
@@ -2009,6 +2038,12 @@ const server = http.createServer(async (req, res) => {
         installedAt: now,
         updatedAt: now,
       };
+      if (s.settings.safeMode !== false) {
+        const composeCheck = validateSafeComposeYaml(app.composeYaml);
+        if (!composeCheck.ok) {
+          return sendJson(res, 403, { error: composeCheck.error });
+        }
+      }
       if (!process.env.K_SERVICE && isDockerCliAvailable() && isComposeAvailable()) {
         app.dockerManaged = true;
         const deployRes = await deployComposeStack(stackSlug, app.composeYaml, STORAGE_ROOT);
@@ -2313,9 +2348,10 @@ const server = http.createServer(async (req, res) => {
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
         return sendJson(res, 404, { error: 'File not found.' });
       }
+      const safeDownloadName = path.basename(abs).replace(/["\r\n;\\]/g, '_');
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${path.basename(abs).replace(/"/g, '')}"`,
+        'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
       });
       return fs.createReadStream(abs).pipe(res);
     }
