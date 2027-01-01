@@ -1,7 +1,6 @@
 node_modules/
-homelab-data/
-homelab-vault/
-releases/*.tar.gz
-.env*
+dist/
+.env
+.env.*
 *.log
 .DS_Store

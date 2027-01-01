@@ -40,46 +40,28 @@ import {
   validateSafeComposeYaml,
 } from './lib/dockerBridge.js';
 import { mergeDiscoveredContainers } from './lib/dockerDiscovery.js';
+import { startAgentServer } from './lib/agent.js';
 import {
-  addCustomAssetUrl,
   addLog,
-  applyDashboardConfig,
   computePoolStats,
-  createRootFolder,
   createSnapshot,
-  createVaultFolder,
-  CUSTOM_ASSETS_DIR,
   DATA_DIR,
-  deleteCustomAsset,
-  deleteRootItem,
-  deleteVaultItem,
-  exportDashboardConfig,
   findNextFreePort,
   generateComposeYaml,
-  listRootDir,
-  listSnapshots,
-  listVaultDir,
   loadState,
   makeId,
   MERGE_POLICIES,
-  readRootFile,
-  readVaultFile,
-  renameRootItem,
-  renameVaultItem,
-  resolveConfigFilePath,
-  resolveRootPath,
-  resolveVaultPath,
   restoreSnapshot,
   sanitizeHttpUrl,
-  saveCustomAssetUpload,
   saveState,
   STORAGE_MODES,
   STORAGE_ROOT,
   syncExternalConfigIfChanged,
   writeDashboardConfigFileBestEffort,
-  writeRootFile,
-  writeVaultFile,
 } from './lib/store.js';
+import { handleCustomAssetStatic, handleFileAndAssetRoutes } from './routes/files.js';
+import { handleNodeAndConfigRoutes } from './routes/nodes.js';
+import { handleSystemAndSettingsRoutes } from './routes/system.js';
 
 // CLI helper: sudo node /opt/homelab/server.js --reset-password
 if (process.argv.includes('--reset-password')) {
@@ -95,7 +77,7 @@ if (process.argv.includes('--reset-password')) {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = Number(process.env.PORT) || 8080;
+const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 8080;
 const HOST = process.env.HOMELAB_HOST || (process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1');
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const INSTALL_SCRIPT_PATH = path.resolve(__dirname, 'install.sh');
@@ -1034,7 +1016,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, {
         'Content-Type': 'application/gzip',
         'Content-Length': stat.size,
-        'Content-Disposition': 'attachment; filename="HomeLab-v1.0.tar.gz"',
+        'Content-Disposition': `attachment; filename="homelab-v${APP_VERSION}.tar.gz"`,
         'Cache-Control': 'no-cache',
       });
       if (req.method === 'HEAD') return res.end();
@@ -1151,349 +1133,28 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // Core Telemetry & State
-    if (req.method === 'GET' && pathname === '/api/system/metrics') {
-      if (!latestMetrics || Date.now() - latestMetrics.timestamp > 4000) sampleMetrics();
-      return sendJson(res, 200, latestMetrics);
-    }
+    // Core Telemetry, State, Settings, Recovery & Backup (routes/system.js)
+    if (await handleSystemAndSettingsRoutes({
+      req,
+      res,
+      pathname,
+      reqUrl,
+      sendJson,
+      readJsonBody,
+      requestOrigin,
+      appVersion: APP_VERSION,
+      sampleMetrics: () => {
+        if (!latestMetrics || Date.now() - latestMetrics.timestamp > 4000) sampleMetrics();
+        return latestMetrics;
+      },
+      getResourcesBreakdown,
+      checkForUpdates,
+      computeDockerDiscovery,
+      probeTerminalAvailable,
+    })) return;
 
-    if (req.method === 'GET' && pathname === '/api/system/breakdown') {
-      return sendJson(res, 200, await getResourcesBreakdown());
-    }
-
-    if (req.method === 'GET' && pathname === '/api/system/disks') {
-      return sendJson(res, 200, await inspectHostDisks());
-    }
-
-    if (req.method === 'GET' && pathname === '/api/system/updates') {
-      const force = reqUrl.searchParams.get('force') === '1';
-      return sendJson(res, 200, await checkForUpdates(force));
-    }
-
-    if (req.method === 'POST' && pathname === '/api/system/reboot') {
-      const body = await readJsonBody(req);
-      if (String(body.confirm || '').trim().toLowerCase() !== 'reboot') {
-        return sendJson(res, 400, { error: 'Explicit confirmation ("reboot") is required.' });
-      }
-      addLog('warning', 'system', 'Server reboot requested from Session & Power menu.');
-      return sendJson(res, 200, {
-        ok: true,
-        simulated: true,
-        message: 'Reboot command verified. Live host reboot is disabled in safe preview mode; run "sudo systemctl reboot" on your Linux server when ready.',
-      });
-    }
-
-    if (req.method === 'GET' && pathname === '/api/state') {
-      const s = loadState();
-      syncExternalConfigIfChanged(s);
-      const discovery = await computeDockerDiscovery(s);
-      const cfgPath = resolveConfigFilePath();
-      return sendJson(res, 200, {
-        ...s,
-        catalog: APP_CATALOG,
-        overviewApps: discovery.apps,
-        dockerDiscovery: {
-          mode: discovery.mode,
-          reason: discovery.reason,
-          socketPath: discovery.socketPath,
-          socketAvailable: discovery.socketAvailable,
-          readOnly: discovery.readOnly,
-          canControl: discovery.canControl,
-          discoveredCount: discovery.discoveredCount,
-          visibleDiscoveredCount: discovery.visibleDiscoveredCount,
-          hiddenCount: discovery.hiddenCount,
-          configFile: cfgPath ? path.basename(cfgPath) : null,
-        },
-        dockerAvailable: discovery.mode === 'live',
-        dockerContainers: discovery.containers,
-        snapshots: listSnapshots(),
-        hostInfo: {
-          version: APP_VERSION,
-          hostname: os.hostname(),
-          dataDir: DATA_DIR,
-          storageRoot: STORAGE_ROOT,
-          installOrigin: requestOrigin(req),
-          isCloudPreview: Boolean(process.env.K_SERVICE) && !isAuthEnabled(),
-          isDemoFallback: Boolean(process.env.K_SERVICE) || discovery.mode !== 'live',
-          terminalAvailable: await probeTerminalAvailable(),
-          dockerAvailable: discovery.mode === 'live',
-          dockerCanControl: discovery.canControl,
-          composeAvailable: isComposeAvailable(),
-        },
-      });
-    }
-
-    if (req.method === 'PATCH' && pathname === '/api/settings') {
-      const body = await readJsonBody(req);
-      const s = loadState();
-      if (body.hostname) {
-        s.settings.hostname = String(body.hostname).trim().slice(0, 64) || 'homelab';
-        const localNode = (s.nodes || []).find((n) => n.isLocal);
-        if (localNode) localNode.hostname = s.settings.hostname;
-      }
-      if (body.title !== undefined) {
-        const t = String(body.title || '').trim().slice(0, 80);
-        if (t) s.settings.title = t;
-      }
-      if (['auto', 'always', 'never'].includes(body.showNodeStrip)) s.settings.showNodeStrip = body.showNodeStrip;
-      if (['auto', 'always', 'never'].includes(body.showNodeBadges)) s.settings.showNodeBadges = body.showNodeBadges;
-      if (Array.isArray(body.defaultCategoryOrder)) {
-        const cleanOrder = body.defaultCategoryOrder.map((c) => String(c || '').trim().slice(0, 48)).filter(Boolean).slice(0, 24);
-        if (cleanOrder.length) s.settings.defaultCategoryOrder = cleanOrder;
-      }
-      if (body.backdrop) s.settings.backdrop = String(body.backdrop).slice(0, 64);
-      if (body.backdropOpacity !== undefined) s.settings.backdropOpacity = Math.max(0.05, Math.min(1.0, Number(body.backdropOpacity)));
-      if (body.brandBadge) s.settings.brandBadge = String(body.brandBadge).trim().slice(0, 48);
-      if (body.avatar) s.settings.avatar = String(body.avatar).trim().slice(0, 48);
-      if (['google', 'duckduckgo', 'brave', 'bing'].includes(body.searchEngine)) s.settings.searchEngine = body.searchEngine;
-      if (['12h', '24h'].includes(body.clockFormat)) s.settings.clockFormat = body.clockFormat;
-      if (body.safeMode !== undefined) {
-        s.settings.safeMode = Boolean(body.safeMode);
-        addLog('info', 'safety', `Safe Mode turned ${s.settings.safeMode ? 'ON (protections active)' : 'OFF (advanced mode)'}.`);
-      }
-      if (body.onboardingDismissed !== undefined) {
-        s.settings.onboardingDismissed = Boolean(body.onboardingDismissed);
-      }
-      saveState(s);
-      return sendJson(res, 200, s.settings);
-    }
-
-    // Portable Declarative Dashboard Config (dashboard.config.json)
-    if (req.method === 'GET' && pathname === '/api/config') {
-      const s = loadState();
-      syncExternalConfigIfChanged(s);
-      return sendJson(res, 200, exportDashboardConfig(s), {
-        'Content-Disposition': 'inline; filename="dashboard.config.json"',
-      });
-    }
-    if (req.method === 'PUT' && pathname === '/api/config') {
-      const body = await readJsonBody(req);
-      const s = loadState();
-      createSnapshot('Before Dashboard Config Update');
-      try {
-        applyDashboardConfig(s, body);
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message || 'Invalid config payload.' });
-      }
-      s._hasExternalConfig = true;
-      addLog('success', 'config', 'Updated dashboard configuration.');
-      saveState(s);
-      writeDashboardConfigFileBestEffort(s);
-      return sendJson(res, 200, { ok: true, config: exportDashboardConfig(s) });
-    }
-
-    // Cluster Nodes CRUD & Safe LAN Health Probe
-    if (req.method === 'GET' && pathname === '/api/nodes') {
-      const s = loadState();
-      return sendJson(res, 200, { nodes: s.nodes || [] });
-    }
-    if (req.method === 'POST' && pathname === '/api/nodes/probe') {
-      const s = loadState();
-      const nodes = Array.isArray(s.nodes) ? s.nodes : [];
-      if (process.env.K_SERVICE) {
-        return sendJson(res, 200, { simulated: true, nodes });
-      }
-      const isPrivateProbeHost = (host) => {
-        const h = String(host || '').toLowerCase();
-        if (!h || h === 'metadata.google.internal' || h.startsWith('169.254.')) return false;
-        if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' || h.endsWith('.local')) return true;
-        const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-        if (!m) return false;
-        const [a, b] = [Number(m[1]), Number(m[2])];
-        if (a === 10) return true;
-        if (a === 192 && b === 168) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 100 && b >= 64 && b <= 127) return true;
-        return false;
-      };
-      let probed = 0;
-      for (const n of nodes) {
-        const safeUrl = sanitizeHttpUrl(n.healthUrl || '');
-        if (!safeUrl) continue;
-        let parsedUrl;
-        try {
-          parsedUrl = new URL(safeUrl);
-        } catch {
-          continue;
-        }
-        if (!isPrivateProbeHost(parsedUrl.hostname)) continue;
-        probed += 1;
-        try {
-          const r = await fetch(safeUrl, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
-          n.status = r.ok ? 'online' : 'offline';
-        } catch {
-          n.status = 'offline';
-        }
-      }
-      if (probed > 0) saveState(s);
-      return sendJson(res, 200, { simulated: false, probed, nodes });
-    }
-    if (req.method === 'POST' && pathname === '/api/nodes') {
-      const body = await readJsonBody(req);
-      const name = String(body.name || '').trim().slice(0, 48);
-      if (!name) return sendJson(res, 400, { error: 'Node name is required.' });
-      const rawHealth = String(body.healthUrl || '').trim();
-      const healthUrl = sanitizeHttpUrl(rawHealth);
-      if (rawHealth && !healthUrl) {
-        return sendJson(res, 400, { error: 'Health URL must start with http:// or https://.' });
-      }
-      const s = loadState();
-      if (!Array.isArray(s.nodes)) s.nodes = [];
-      const rawHost = String(body.hostname || name)
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 48) || 'node';
-      const sub = String(body.subtitle !== undefined ? body.subtitle : (body.hardware || 'Linux Host')).trim().slice(0, 80) || 'Linux Host';
-      const node = {
-        id: makeId('node'),
-        name,
-        hostname: rawHost,
-        subtitle: sub,
-        hardware: sub,
-        ip: String(body.ip || '').trim().slice(0, 45),
-        role: String(body.role || '').trim().slice(0, 64),
-        healthUrl,
-        status: body.status === 'offline' ? 'offline' : 'online',
-        isLocal: false,
-      };
-      s.nodes.push(node);
-      addLog('success', 'cluster', `Added cluster node "${node.name}" (${node.ip || node.hostname}).`);
-      saveState(s);
-      return sendJson(res, 201, node);
-    }
-    const nodeMatch = pathname.match(/^\/api\/nodes\/([^/]+)$/);
-    if (nodeMatch) {
-      const s = loadState();
-      if (!Array.isArray(s.nodes)) s.nodes = [];
-      const node = s.nodes.find((n) => n.id === nodeMatch[1]);
-      if (!node) return sendJson(res, 404, { error: 'Node not found.' });
-      if (req.method === 'PATCH') {
-        const body = await readJsonBody(req);
-        if (body.name !== undefined) {
-          const clean = String(body.name).trim().slice(0, 48);
-          if (!clean) return sendJson(res, 400, { error: 'Node name cannot be empty.' });
-          node.name = clean;
-        }
-        if (body.hostname !== undefined) {
-          const rawHost = String(body.hostname)
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9-]+/g, '-')
-            .replace(/^-+|-+$/g, '')
-            .slice(0, 48);
-          if (rawHost) node.hostname = rawHost;
-        }
-        if (body.subtitle !== undefined || body.hardware !== undefined) {
-          const sub = String(body.subtitle !== undefined ? body.subtitle : body.hardware).trim().slice(0, 80) || 'Linux Host';
-          node.subtitle = sub;
-          node.hardware = sub;
-        }
-        if (body.role !== undefined) node.role = String(body.role || '').trim().slice(0, 64);
-        if (body.healthUrl !== undefined) {
-          const rawHealth = String(body.healthUrl || '').trim();
-          const cleanHealth = sanitizeHttpUrl(rawHealth);
-          if (rawHealth && !cleanHealth) {
-            return sendJson(res, 400, { error: 'Health URL must start with http:// or https://.' });
-          }
-          node.healthUrl = cleanHealth;
-        }
-        if (body.ip !== undefined) node.ip = String(body.ip).trim().slice(0, 45);
-        if (body.status === 'online' || body.status === 'offline') node.status = body.status;
-        addLog('info', 'cluster', `Updated node "${node.name}" (${node.status}).`);
-        saveState(s);
-        return sendJson(res, 200, node);
-      }
-      if (req.method === 'DELETE') {
-        if (s.nodes.length <= 1) {
-          return sendJson(res, 400, { error: 'At least one node is required.' });
-        }
-        if (node.isLocal && s.settings.safeMode !== false) {
-          return sendJson(res, 403, { error: 'Safe Mode: cannot remove the local primary node.' });
-        }
-        createSnapshot(`Before removing node "${node.name}"`);
-        s.nodes = s.nodes.filter((n) => n.id !== node.id);
-        const fallbackNode = s.nodes.find((n) => n.isLocal) || s.nodes[0];
-        let reassigned = 0;
-        for (const app of s.installedApps || []) {
-          if (app.nodeId === node.id) {
-            app.nodeId = fallbackNode.id;
-            reassigned += 1;
-          }
-        }
-        addLog('warning', 'cluster', `Removed node "${node.name}"${reassigned ? ` (${reassigned} app${reassigned === 1 ? '' : 's'} moved to ${fallbackNode.name})` : ''}.`);
-        saveState(s);
-        return sendJson(res, 200, { deleted: node.id, reassignedTo: fallbackNode.id, reassigned });
-      }
-    }
-
-    // Recovery Snapshots
-    if (req.method === 'GET' && pathname === '/api/snapshots') {
-      return sendJson(res, 200, { snapshots: listSnapshots() });
-    }
-    if (req.method === 'POST' && pathname === '/api/snapshots') {
-      const body = await readJsonBody(req);
-      const snap = createSnapshot(body.label || 'Manual Recovery Point');
-      addLog('success', 'recovery', `Saved recovery point "${snap.label}".`);
-      return sendJson(res, 201, snap);
-    }
-    const snapRestoreMatch = pathname.match(/^\/api\/snapshots\/([^/]+)\/restore$/);
-    if (req.method === 'POST' && snapRestoreMatch) {
-      const result = restoreSnapshot(snapRestoreMatch[1]);
-      return sendJson(res, 200, result);
-    }
-
-    // Backup Export / Import (strictly excludes auth.json / sessions.json)
-    if (req.method === 'GET' && pathname === '/api/backup/export') {
-      const s = loadState();
-      return sendJson(res, 200, { exportedAt: new Date().toISOString(), ...s }, {
-        'Content-Disposition': `attachment; filename="homelab-backup-${new Date().toISOString().slice(0, 10)}.json"`,
-      });
-    }
-
-    if (req.method === 'POST' && pathname === '/api/backup/import') {
-      const body = await readJsonBody(req);
-      if (!body.settings || !Array.isArray(body.disks) || !Array.isArray(body.shares)) {
-        return sendJson(res, 400, { error: 'Invalid backup file.' });
-      }
-      createSnapshot('Before Backup Import');
-      const curArray = loadState().array;
-      const next = {
-        version: '1.0.0',
-        settings: { safeMode: true, onboardingDismissed: false, ...body.settings },
-        array: {
-          status: 'started',
-          storageMode: 'parity',
-          mergePolicy: 'epmfs',
-          mountPath: '/mnt/user',
-          parityStatus: 'valid',
-          lastParityCheck: Date.now(),
-          parityErrors: 0,
-          parityChecking: false,
-          parityProgress: 0,
-          moverRunning: false,
-          moverProgress: 0,
-          ...(body.array || curArray),
-          rebalancing: false,
-          rebalanceProgress: 0,
-        },
-        mergePools: Array.isArray(body.mergePools) ? body.mergePools : [],
-        remoteShares: Array.isArray(body.remoteShares) ? body.remoteShares : [],
-        nodes: Array.isArray(body.nodes) && body.nodes.length ? body.nodes : loadState().nodes,
-        disks: body.disks,
-        shares: body.shares,
-        installedApps: Array.isArray(body.installedApps) ? body.installedApps : [],
-        vms: Array.isArray(body.vms) ? body.vms : [],
-        services: Array.isArray(body.services) ? body.services : [],
-        users: Array.isArray(body.users) ? body.users : [],
-        jobs: Array.isArray(body.jobs) ? body.jobs : [],
-        logs: Array.isArray(body.logs) ? body.logs : [],
-      };
-      saveState(next);
-      addLog('success', 'system', 'Restored HomeLab state from JSON backup.');
-      return sendJson(res, 200, { ok: true });
-    }
+    // Cluster Nodes & Portable Declarative Config (routes/nodes.js)
+    if (await handleNodeAndConfigRoutes({ req, res, pathname, sendJson, readJsonBody })) return;
 
     // Storage Mode Switching (Parity / MergerFS / Mirror / JBOD / Stripe)
     if (req.method === 'PATCH' && pathname === '/api/storage/mode') {
@@ -2347,117 +2008,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Vault & Safe-Mode-Gated System Root Filesystem
-    const assertRootScopeAllowed = () => {
-      const s = loadState();
-      if (s.settings?.safeMode !== false) {
-        sendJson(res, 403, { error: 'System Root (/) access requires Safe Mode to be OFF in Settings.' });
-        return false;
-      }
-      return true;
-    };
-    if (req.method === 'GET' && pathname === '/api/files') {
-      const target = reqUrl.searchParams.get('path') || '/';
-      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
-      if (scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 200, listRootDir(target));
-      }
-      return sendJson(res, 200, listVaultDir(target));
-    }
-    if (req.method === 'GET' && pathname === '/api/files/content') {
-      const target = reqUrl.searchParams.get('path') || '';
-      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
-      if (scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 200, readRootFile(target));
-      }
-      return sendJson(res, 200, readVaultFile(target));
-    }
-    if (req.method === 'GET' && pathname === '/api/files/download') {
-      const target = reqUrl.searchParams.get('path') || '';
-      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
-      if (scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        const abs = resolveRootPath(target);
-        const fileData = readRootFile(abs);
-        const safeDownloadName = path.basename(abs).replace(/["\r\n;\\]/g, '_');
-        const buf = fileData.isImage
-          ? Buffer.from(String(fileData.content).split(',')[1] || '', 'base64')
-          : Buffer.from(String(fileData.content ?? ''), 'utf8');
-        res.writeHead(200, {
-          'Content-Type': 'application/octet-stream',
-          'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
-        });
-        return res.end(buf);
-      }
-      const abs = resolveVaultPath(target);
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-        return sendJson(res, 404, { error: 'File not found.' });
-      }
-      const safeDownloadName = path.basename(abs).replace(/["\r\n;\\]/g, '_');
-      res.writeHead(200, {
-        'Content-Type': 'application/octet-stream',
-        'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
-      });
-      return fs.createReadStream(abs).pipe(res);
-    }
-    if (req.method === 'POST' && pathname === '/api/files/folder') {
-      const body = await readJsonBody(req);
-      if (body.scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 201, createRootFolder(body.path));
-      }
-      return sendJson(res, 201, createVaultFolder(body.path));
-    }
-    if (req.method === 'POST' && pathname === '/api/files/write') {
-      const body = await readJsonBody(req);
-      if (body.scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 200, writeRootFile(body.path, body.content, body.encoding || 'utf8'));
-      }
-      return sendJson(res, 200, writeVaultFile(body.path, body.content, body.encoding || 'utf8'));
-    }
-    if (req.method === 'POST' && pathname === '/api/files/rename') {
-      const body = await readJsonBody(req);
-      if (body.scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 200, renameRootItem(body.oldPath, body.newName));
-      }
-      return sendJson(res, 200, renameVaultItem(body.oldPath, body.newName));
-    }
-    if (req.method === 'DELETE' && pathname === '/api/files') {
-      const target = reqUrl.searchParams.get('path') || '';
-      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
-      if (scope === 'root') {
-        if (!assertRootScopeAllowed()) return;
-        return sendJson(res, 200, deleteRootItem(target));
-      }
-      return sendJson(res, 200, deleteVaultItem(target));
-    }
-
-    // Custom Avatars & Backgrounds
-    if (req.method === 'POST' && pathname === '/api/assets/upload') {
-      const body = await readJsonBody(req);
-      return sendJson(res, 201, saveCustomAssetUpload({
-        kind: body.kind,
-        name: body.name,
-        dataBase64: body.dataBase64,
-        ext: body.ext,
-      }));
-    }
-    if (req.method === 'POST' && pathname === '/api/assets/url') {
-      const body = await readJsonBody(req);
-      return sendJson(res, 201, addCustomAssetUrl({
-        kind: body.kind,
-        name: body.name,
-        url: body.url,
-      }));
-    }
-    const assetDelMatch = pathname.match(/^\/api\/assets\/(avatar|backdrop)\/([a-zA-Z0-9_-]+)$/);
-    if (req.method === 'DELETE' && assetDelMatch) {
-      return sendJson(res, 200, deleteCustomAsset({ kind: assetDelMatch[1], id: assetDelMatch[2] }));
-    }
+    // Vault, Safe-Mode-Gated System Root & Custom Assets (routes/files.js)
+    if (await handleFileAndAssetRoutes({ req, res, pathname, reqUrl, sendJson, readJsonBody })) return;
 
     // Terminal Exec
     if (req.method === 'POST' && pathname === '/api/terminal/exec') {
@@ -2469,24 +2021,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 404, { error: 'Endpoint not found.' });
     }
 
-    if (req.method === 'GET' && pathname.startsWith('/custom-assets/')) {
-      const fname = path.basename(pathname.slice('/custom-assets/'.length));
-      if (!/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/.test(fname)) {
-        return sendJson(res, 404, { error: 'Not found.' });
-      }
-      const abs = path.join(CUSTOM_ASSETS_DIR, fname);
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-        return sendJson(res, 404, { error: 'Not found.' });
-      }
-      const ext = path.extname(fname).toLowerCase();
-      const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : `image/${ext.slice(1)}`;
-      res.writeHead(200, {
-        'Content-Type': mime,
-        'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'public, max-age=86400',
-      });
-      return fs.createReadStream(abs).pipe(res);
-    }
+    if (handleCustomAssetStatic({ req, res, pathname, sendJson })) return;
 
     // Auth-gated Real Ubuntu Terminal (ttyd HTTP proxy)
     if (pathname === '/terminal' || pathname.startsWith('/terminal/')) {
@@ -2570,7 +2105,8 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     console.error('Server error:', err.message);
     if (!res.headersSent) {
-      sendJson(res, 400, { error: err.message || 'Request failed.' });
+      const code = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 400;
+      sendJson(res, code, { error: err.message || 'Request failed.' });
     }
   }
 });
@@ -2657,9 +2193,23 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`HomeLab server listening at http://localhost:${PORT}`);
-  console.log(`Auth mode      : ${isAuthEnabled() ? 'local (first-run admin login)' : 'disabled (open preview)'}`);
-  console.log(`Data directory : ${DATA_DIR}`);
-  console.log(`Storage vault  : ${STORAGE_ROOT}`);
-});
+if (process.argv.includes('--agent') || process.env.HOMELAB_AGENT_MODE === '1') {
+  startAgentServer({
+    dataDir: DATA_DIR,
+    appVersion: APP_VERSION,
+    sampleMetrics: () => {
+      if (!latestMetrics || Date.now() - latestMetrics.timestamp > 4000) sampleMetrics();
+      return latestMetrics;
+    },
+    listHostContainers,
+  });
+} else {
+  server.listen(PORT, HOST, () => {
+    const addr = server.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    console.log(`HomeLab server listening at http://localhost:${actualPort}`);
+    console.log(`Auth mode      : ${isAuthEnabled() ? 'local (first-run admin login)' : 'disabled (open preview)'}`);
+    console.log(`Data directory : ${DATA_DIR}`);
+    console.log(`Storage vault  : ${STORAGE_ROOT}`);
+  });
+}

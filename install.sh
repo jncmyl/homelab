@@ -18,6 +18,7 @@ BIND_HOST="0.0.0.0"
 TRUST_PROXY=0
 WITH_DOCKER=1
 WITH_TERMINAL=1
+ENABLE_ROOT_EXPLORER=0
 TERMINAL_USER=""
 TTYD_PORT="7681"
 TARBALL_PATH=""
@@ -31,6 +32,7 @@ while [[ $# -gt 0 ]]; do
     --no-docker) WITH_DOCKER=0; shift ;;
     --with-terminal) WITH_TERMINAL=1; shift ;;
     --no-terminal) WITH_TERMINAL=0; shift ;;
+    --enable-root-explorer) ENABLE_ROOT_EXPLORER=1; shift ;;
     --terminal-user) TERMINAL_USER="${2:-}"; shift 2 ;;
     --ttyd-port) TTYD_PORT="${2:-7681}"; shift 2 ;;
     --dir) INSTALL_DIR="${2:-/opt/homelab}"; shift 2 ;;
@@ -261,6 +263,15 @@ if [[ "$TRUST_PROXY" -eq 1 ]]; then
   EXTRA_ENV="Environment=HOMELAB_TRUST_PROXY=1"
 fi
 
+NO_NEW_PRIVS="true"
+PROTECT_SYS="strict"
+ROOT_EXPLORER_STATUS="restricted (default hardened sandbox)"
+if [[ "$ENABLE_ROOT_EXPLORER" -eq 1 ]]; then
+  NO_NEW_PRIVS="false"
+  PROTECT_SYS="false"
+  ROOT_EXPLORER_STATUS="unlocked (sudo -n enabled — review /etc/sudoers.d/ carefully)"
+fi
+
 cat >/etc/systemd/system/homelab.service <<EOF
 [Unit]
 Description=HomeLab — Unified Personal Cloud & NAS OS
@@ -286,9 +297,9 @@ Restart=always
 RestartSec=3
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
+NoNewPrivileges=${NO_NEW_PRIVS}
 PrivateTmp=true
-ProtectSystem=strict
+ProtectSystem=${PROTECT_SYS}
 ProtectHome=${PROTECT_HOME}
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -309,7 +320,7 @@ systemctl enable --now homelab.service
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 LAN_IP="${LAN_IP:-127.0.0.1}"
 
-INSTALLED_VER="$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version||'1.4.0')}catch{console.log('1.4.0')}" "${INSTALL_DIR}/package.json")"
+INSTALLED_VER="$(node -e "try{console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version||'1.6.0')}catch{console.log('1.6.0')}" "${INSTALL_DIR}/package.json")"
 echo ""
 echo "========================================================"
 echo "  HomeLab v${INSTALLED_VER} is running as non-root '${SERVICE_USER}'!"
@@ -317,6 +328,7 @@ echo "  Open in browser : http://${LAN_IP}:${PORT}"
 echo "  Bind address    : ${BIND_HOST}"
 echo "  Live Docker     : ${DOCKER_STATUS}"
 echo "  Real Terminal   : ${TERM_STATUS}"
+echo "  Root Explorer   : ${ROOT_EXPLORER_STATUS}"
 echo "  First visit     : You'll create your local admin login"
 echo "  Update anytime  : sudo homelab-update"
 echo "  Auto-updates    : sudo homelab-update --enable-auto"
@@ -326,3 +338,7 @@ echo "  Storage vault   : ${STORAGE_ROOT} (0750)"
 echo "  Service logs    : journalctl -u homelab -f"
 echo "  Uninstall       : sudo bash ${INSTALL_DIR}/uninstall.sh"
 echo "========================================================"
+if [[ "$ENABLE_ROOT_EXPLORER" -eq 1 ]]; then
+  echo "  WARNING: --enable-root-explorer relaxed NoNewPrivileges/ProtectSystem."
+  echo "  Grant only minimal scoped commands via /etc/sudoers.d/homelab if needed."
+fi

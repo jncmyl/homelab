@@ -1,0 +1,29 @@
+name: HomeLab CI
+
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JS & Shell syntax
+        run: |
+          for f in server.js lib/*.js routes/*.js data/*.js public/js/*.js public/js/views/*.js scripts/*.mjs; do
+            node --check "$f"
+          done
+          bash -n install.sh update.sh uninstall.sh
+
+      - name: Run zero-dependency test suite
+        run: npm test

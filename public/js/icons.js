@@ -13,7 +13,7 @@ export function safeHex(color) {
 
 export const BRAND_BADGES = [
   { id: 'dragon', name: 'Emerald Dragon', category: 'Mythic & Cyber', url: '/icons/homelab-dragon.png' },
-  { id: 'phoenix', name: 'Solar Phoenix', category: 'Mythic & Cyber', url: '/icons/badge-phoenix.jpg' },
+  { id: 'phoenix', name: 'Solar Phoenix', category: 'Mythic & Cyber', url: '/icons/badge-phoenix.webp' },
   {
     id: 'cyber-wolf',
     name: 'Cyber Shield',
@@ -21,7 +21,7 @@ export const BRAND_BADGES = [
     bg: 'radial-gradient(circle at 30% 25%, #0EA5E9, #1E1B4B 85%)',
     svg: '<defs><linearGradient id="bgShield" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#6366F1"/></linearGradient></defs><path d="M12 2.5l8 3.5v6c0 4.9-3.4 8.4-8 9.8-4.6-1.4-8-4.9-8-9.8V6l8-3.5z" fill="url(#bgShield)" stroke="#BAE6FD" stroke-width="1.2"/><path d="M12 5.2l5.5 2.4v4.4c0 3.4-2.3 5.9-5.5 7-3.2-1.1-5.5-3.6-5.5-7V7.6L12 5.2z" fill="#0F172A" opacity="0.72"/><path d="M9.2 11.5l2.8 2.8 3.2-3.4" stroke="#38BDF8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   },
-  { id: 'server-rack', name: 'NAS Rack', category: 'Hardware & Tech', url: '/icons/badge-nas-rack.jpg' },
+  { id: 'server-rack', name: 'NAS Rack', category: 'Hardware & Tech', url: '/icons/badge-nas-rack.webp' },
   {
     id: 'terminal-cube',
     name: 'Root Cube',
@@ -36,7 +36,7 @@ export const BRAND_BADGES = [
     bg: 'radial-gradient(circle at 30% 25%, #A855F7, #1E1B4B 85%)',
     svg: '<defs><linearGradient id="bgCore" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#C084FC"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs><path d="M9 2.8v3.2m6-3.2v3.2M9 18v3.2m6-3.2v3.2M2.8 9H6m-3.2 6H6m12-6h3.2M18 15h3.2" stroke="#E9D5FF" stroke-width="1.6" stroke-linecap="round"/><rect x="6" y="6" width="12" height="12" rx="2.8" fill="url(#bgCore)" stroke="#F3E8FF" stroke-width="1.2"/><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.2" fill="#0F172A" stroke="#38BDF8" stroke-width="1"/>',
   },
-  { id: 'orbital', name: 'Orbital Node', category: 'Space & Minimal', url: '/icons/badge-orbital.jpg' },
+  { id: 'orbital', name: 'Orbital Node', category: 'Space & Minimal', url: '/icons/badge-orbital.webp' },
   {
     id: 'aurora-hex',
     name: 'Aurora Hex',
@@ -54,8 +54,8 @@ export const BRAND_BADGES = [
 ];
 
 export const AVATARS = [
-  { id: 'cyber-owl', name: 'Cyber Owl', category: 'Guardians', url: '/icons/avatar-cyber-owl.jpg' },
-  { id: 'shadow-fox', name: 'Shadow Fox', category: 'Guardians', url: '/icons/avatar-shadow-fox.jpg' },
+  { id: 'cyber-owl', name: 'Cyber Owl', category: 'Guardians', url: '/icons/avatar-cyber-owl.webp' },
+  { id: 'shadow-fox', name: 'Shadow Fox', category: 'Guardians', url: '/icons/avatar-shadow-fox.webp' },
   {
     id: 'emerald-wyrm',
     name: 'Dragon Keeper',
@@ -63,7 +63,7 @@ export const AVATARS = [
     bg: 'radial-gradient(circle at 30% 20%, #10B981, #064E3B 75%, #022C22 100%)',
     svg: '<defs><linearGradient id="avWyrm" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6EE7B7"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs><path d="M6 16.5C6 11.5 8.5 7 12 4.5c3.5 2.5 6 7 6 12l-6 3.5-6-3.5z" fill="url(#avWyrm)" stroke="#D1FAE5" stroke-width="1.1"/><path d="M7.5 8.5l2 2.5M16.5 8.5l-2 2.5" stroke="#A7F3D0" stroke-width="1.4" stroke-linecap="round"/><circle cx="9.7" cy="12.5" r="1.3" fill="#064E3B"/><circle cx="14.3" cy="12.5" r="1.3" fill="#064E3B"/><circle cx="9.7" cy="12.5" r="0.6" fill="#FDE047"/><circle cx="14.3" cy="12.5" r="0.6" fill="#FDE047"/><path d="M10.5 16.2h3" stroke="#ECFDF5" stroke-width="1.2" stroke-linecap="round"/>',
   },
-  { id: 'neon-bot', name: 'Neon Bot', category: 'Cyber & Tech', url: '/icons/avatar-neon-bot.jpg' },
+  { id: 'neon-bot', name: 'Neon Bot', category: 'Cyber & Tech', url: '/icons/avatar-neon-bot.webp' },
   {
     id: 'terminal-ghost',
     name: 'Root Ghost',

@@ -10,7 +10,7 @@ const ROOT = path.resolve(__dirname, '..');
 const RELEASES_DIR = path.join(ROOT, 'releases');
 
 const DEFAULT_NOTES =
-  'Hardened non-root service, HTTP security headers & CSP, symlink-safe Vault, SHA-256 verified updates with auto-rollback, and Homelab 5 telemetry & remote shares.';
+  'v1.6.0: Optimized WebP icons & wallpapers (~90% smaller assets), modularized ES-module backend & frontend, server-side SSRF-safe custom URL caching with magic-byte checks, audited System Root guardrails & binary streaming, Safe Mode password re-auth, Glass Opacity & High-Contrast presets, real-vs-demo state separation, read-only --agent multi-node metrics, 48 consolidated catalog apps, and zero-dependency npm test CI.';
 
 function parseNotes(argv) {
   const idx = argv.indexOf('--notes');
@@ -20,26 +20,32 @@ function parseNotes(argv) {
   return DEFAULT_NOTES;
 }
 
+function collectJsFiles(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectJsFiles(full));
+    else if (entry.isFile() && /\.(js|mjs)$/.test(entry.name)) out.push(full);
+  }
+  return out.sort();
+}
+
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const version = String(pkg.version || '1.1.0').trim();
+const version = String(pkg.version || '1.6.0').trim();
 const notes = parseNotes(process.argv.slice(2));
 
 const jsFiles = [
-  'server.js',
-  'lib/auth.js',
-  'lib/store.js',
-  'lib/dockerBridge.js',
-  'lib/dockerDiscovery.js',
-  'data/catalog.js',
-  'public/js/icons.js',
-  'public/js/composeParser.js',
-  'public/js/api.js',
-  'public/js/app.js',
+  path.join(ROOT, 'server.js'),
+  ...collectJsFiles(path.join(ROOT, 'lib')),
+  ...collectJsFiles(path.join(ROOT, 'routes')),
+  ...collectJsFiles(path.join(ROOT, 'data')),
+  ...collectJsFiles(path.join(ROOT, 'public', 'js')),
 ];
 const shFiles = ['install.sh', 'update.sh', 'uninstall.sh'];
 
 for (const f of jsFiles) {
-  execFileSync(process.execPath, ['--check', path.join(ROOT, f)], { stdio: 'inherit' });
+  execFileSync(process.execPath, ['--check', f], { stdio: 'inherit' });
 }
 for (const f of shFiles) {
   const full = path.join(ROOT, f);
@@ -60,6 +66,7 @@ const tarInputs = [
   'package.json',
   'server.js',
   'lib',
+  'routes',
   'data/catalog.js',
   'public',
   'install.sh',
@@ -76,7 +83,7 @@ const listing = execFileSync('tar', ['-tzf', tarballPath], { encoding: 'utf8' })
   .map((l) => l.trim())
   .filter(Boolean);
 
-const forbidden = /(firebase|auth\.json|sessions\.json|homelab-data)/i;
+const forbidden = /(firebase|auth\.json|sessions\.json|agent-token\.json|homelab-data|homelab-vault)/i;
 const leaked = listing.filter((entry) => forbidden.test(entry));
 if (leaked.length > 0) {
   throw new Error(`Release tarball contains forbidden entries: ${leaked.join(', ')}`);

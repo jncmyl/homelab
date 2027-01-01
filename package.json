@@ -1,11 +1,12 @@
 {
   "name": "homelab",
   "private": true,
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "HomeLab — Unified Unraid, OpenMediaVault, and CasaOS hybrid personal cloud & NAS dashboard",
   "type": "module",
   "scripts": {
     "start": "node server.js",
+    "test": "node --test test/*.test.mjs",
     "release": "node scripts/build-release.mjs"
   },
   "dependencies": {}

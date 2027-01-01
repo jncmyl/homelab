@@ -41,9 +41,11 @@ export const api = {
 
   // Settings & Recovery
   updateSettings: (body) => request('/api/settings', { method: 'PATCH', body: JSON.stringify(body) }),
+  clearDemoData: () => request('/api/settings/clear-demo-data', { method: 'POST' }),
   getConfig: () => request('/api/config'),
   saveConfig: (body) => request('/api/config', { method: 'PUT', body: JSON.stringify(body) }),
   listNodes: () => request('/api/nodes'),
+  getNodeMetrics: () => request('/api/nodes/metrics'),
   addNode: (body) => request('/api/nodes', { method: 'POST', body: JSON.stringify(body) }),
   updateNode: (id, body) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteNode: (id) => request(`/api/nodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),

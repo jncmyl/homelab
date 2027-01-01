@@ -35,8 +35,8 @@
   bottom: 0;
   width: var(--rail-width);
   background: var(--bg-rail);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -256,8 +256,8 @@
   justify-content: space-between;
   gap: 10px;
   background: var(--bg-topbar);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border-bottom: 1px solid var(--border);
 }
 
@@ -477,8 +477,8 @@
 /* Cards */
 .card {
   background: var(--bg-card);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 15px 17px;
@@ -808,8 +808,8 @@
   padding: 11px 12px;
   border-radius: 12px;
   background: var(--bg-card);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -1319,8 +1319,8 @@
   padding: 14px 16px;
   border-radius: var(--radius-md);
   background: var(--bg-card);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -2428,8 +2428,8 @@
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--bg-card);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border: 1px solid var(--border-strong);
   display: flex;
   flex-direction: column;
@@ -2530,8 +2530,8 @@
   padding: 9px 11px;
   border-radius: 10px;
   background: var(--bg-card);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(var(--glass-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 3px));
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
