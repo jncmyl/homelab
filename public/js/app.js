@@ -231,7 +231,7 @@ const state = {
   sharesTab: 'shares',
   vaultPath: '/',
   vaultEntries: [],
-  vaultView: 'list',
+  vaultView: 'grid',
   vaultSearch: '',
   vaultEditing: null,
 
@@ -773,7 +773,7 @@ function renderRail() {
     { id: 'apps', label: 'Apps', icon: 'apps', badge: `${runningApps}/${state.installedApps.length}` },
     { sec: 'Storage' },
     { id: 'array', label: 'Storage', icon: 'array', badge: state.array.status === 'started' ? modeInfo.shortBadge : 'OFF' },
-    { id: 'shares', label: 'Shares', icon: 'shares', badge: String(state.shares.length) },
+    { id: 'shares', label: 'Folders', icon: 'shares', badge: String(state.shares.length) },
     { sec: 'System' },
     { id: 'vms', label: 'Virtual Machines', icon: 'vms', badge: `${runningVms}/${state.vms.length}` },
     { id: 'services', label: 'Services', icon: 'services', badge: `${onlineSvcs}/${state.services.length}` },
@@ -1118,52 +1118,6 @@ function overviewAppsGridHtml() {
       || (a.containerName || '').toLowerCase().includes(q)
       || (node && (node.name.toLowerCase().includes(q) || (node.ip || '').toLowerCase().includes(q)));
   });
-  const storeSub = q ? `Search “${state.overviewFilter.trim()}” in store` : `Browse ${state.catalog.length} curated apps`;
-
-  const utilDefs = [
-    {
-      match: 'files vault shares browse upload mount',
-      html: `<button type="button" class="utility-tile" data-action="browse-share" data-name="documents">
-        <div class="utility-tile-top">
-          <div class="utility-icon-well amber">${navIcon('shares', 14)}</div>
-          <div style="min-width:0">
-            <div class="app-name">Files &amp; Vault</div>
-            <div class="app-sub">Browse, upload &amp; mount shares</div>
-          </div>
-        </div>
-        <div class="app-sub">${state.shares.length} local · ${(state.remoteShares || []).length} remote mounts</div>
-      </button>`,
-    },
-    {
-      match: 'app store catalog install packs',
-      html: `<button type="button" class="utility-tile" data-action="open-store-search">
-        <div class="utility-tile-top">
-          <div class="utility-icon-well sky">${navIcon('apps', 14)}</div>
-          <div style="min-width:0">
-            <div class="app-name">App Store</div>
-            <div class="app-sub">${escapeHtml(storeSub)}</div>
-          </div>
-        </div>
-        <div class="app-sub">1-click packs &amp; auto port fix</div>
-      </button>`,
-    },
-    {
-      match: 'storage drives pools merge parity',
-      html: `<button type="button" class="utility-tile" data-nav="array">
-        <div class="utility-tile-top">
-          <div class="utility-icon-well emerald">${navIcon('merge', 14)}</div>
-          <div style="min-width:0">
-            <div class="app-name">Storage &amp; Drives</div>
-            <div class="app-sub">${escapeHtml(getStorageModeInfo(state.array.storageMode).name)}</div>
-          </div>
-        </div>
-        <div class="app-sub">${state.disks.length} drives · ${(state.mergePools || []).length} merged pools</div>
-      </button>`,
-    },
-  ];
-  const showUtils = activeNodeId === 'all' ? utilDefs.filter((u) => !q || u.match.includes(q)) : [];
-  const utilityStrip = showUtils.length ? `<div class="utility-strip">${showUtils.map((u) => u.html).join('')}</div>` : '';
-
   const grouped = new Map();
   const pushItem = (catRaw, html) => {
     const cat = String(catRaw || 'Uncategorized').trim() || 'Uncategorized';
@@ -1207,13 +1161,13 @@ function overviewAppsGridHtml() {
   if (!groupsHtml) {
     const activeNode = activeNodeId !== 'all' ? getNodeById(activeNodeId) : null;
     const msg = q
-      ? `No apps match “${escapeHtml(state.overviewFilter.trim())}”. Click <strong>App Store</strong> above to search the catalog.`
+      ? `No apps match “${escapeHtml(state.overviewFilter.trim())}”. <button type="button" class="btn btn-sm" data-action="open-store-search" style="margin-left:8px">Search App Store →</button>`
       : activeNode
         ? `No apps assigned to <strong>${escapeHtml(activeNode.name)}</strong> yet. <button type="button" class="node-filter-chip" data-action="select-node" data-id="all" style="margin-left:6px">All Nodes</button>`
-        : 'No apps visible yet. Click <strong>App Store</strong> above to add your first app.';
-    return `${utilityStrip}<div class="empty-box" style="padding:20px">${msg}</div>`;
+        : 'No apps visible yet. Click <strong>Install App</strong> above to add your first app.';
+    return `<div class="empty-box" style="padding:20px">${msg}</div>`;
   }
-  return `${utilityStrip}<div class="app-cat-groups">${groupsHtml}</div>`;
+  return `<div class="app-cat-groups">${groupsHtml}</div>`;
 }
 
 function overviewHtml() {
@@ -1247,7 +1201,7 @@ function overviewHtml() {
     <div class="page-header cc-header">
       <div>
         <h1 class="page-title">${escapeHtml(state.settings.title || `${state.settings.hostname} Command Center`)}</h1>
-        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} shared folders · ${escapeHtml(modeSub)}</p>
+        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} folders · ${escapeHtml(modeSub)}</p>
       </div>
       <div class="header-actions">
         ${disc?.reason === 'permission-denied' ? `<span class="pill warn" title="Mount /var/run/docker.sock readable (:ro) to enable live container discovery">Demo Fallback (docker.sock permission denied)</span>` : ''}
@@ -1257,33 +1211,16 @@ function overviewHtml() {
     </div>
 
     ${!state.settings.onboardingDismissed ? `
-      <section class="card cc-guide" style="border-color:rgba(14,165,233,0.28);background:rgba(14,165,233,0.05)">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Quick-Start Guide (${guideDoneCount}/4 done)</h2>
-            <span class="card-meta">Safe Mode is ON — critical drives, configs, and services are protected while you learn.</span>
-          </div>
-          <button type="button" class="btn btn-sm" data-action="dismiss-guide">Hide Guide</button>
+      <div class="cc-guide-bar">
+        <div class="cc-guide-steps">
+          <span style="font-size:12px;font-weight:600;color:var(--text-primary);margin-right:4px">Quick Start (${guideDoneCount}/4)</span>
+          <button type="button" class="cc-guide-chip done" data-nav="array">✓ Storage Mode</button>
+          <button type="button" class="cc-guide-chip ${launcherApps.length >= 6 ? 'done' : ''}" data-nav="apps" data-tab="store">${launcherApps.length >= 6 ? '✓' : '2.'} Starter Pack</button>
+          <button type="button" class="cc-guide-chip ${state.visitedVault ? 'done' : ''}" data-action="browse-share" data-name="documents">${state.visitedVault ? '✓' : '3.'} Folders &amp; Vault</button>
+          <button type="button" class="cc-guide-chip ${hasSnap ? 'done' : ''}" data-action="save-snapshot">${hasSnap ? '✓' : '4.'} Recovery Point</button>
         </div>
-        <div class="guide-grid">
-          <button type="button" class="guide-step" data-nav="array">
-            <div class="guide-step-head"><span>1. Pick Storage &amp; Merge Mode</span><span class="pill ok">✓ Ready</span></div>
-            <span class="guide-step-desc">Pick MergerFS, Parity, Mirror, or JBOD</span>
-          </button>
-          <button type="button" class="guide-step" data-nav="apps" data-tab="store">
-            <div class="guide-step-head"><span>2. Try a Starter Pack</span><span class="pill sky">${launcherApps.length >= 6 ? '✓ Done' : '1 click'}</span></div>
-            <span class="guide-step-desc">Install Jellyfin, Immich &amp; more in 1 click</span>
-          </button>
-          <button type="button" class="guide-step" data-action="browse-share" data-name="documents">
-            <div class="guide-step-head"><span>3. Open Your Vault</span><span class="pill sky">${state.visitedVault ? '✓ Done' : 'Explore'}</span></div>
-            <span class="guide-step-desc">Browse Vault files &amp; mount SMB/NFS shares</span>
-          </button>
-          <button type="button" class="guide-step" data-action="save-snapshot">
-            <div class="guide-step-head"><span>4. Save a Recovery Point</span><span class="pill ${hasSnap ? 'ok' : 'orange'}">${hasSnap ? '✓ Saved' : 'Undo'}</span></div>
-            <span class="guide-step-desc">Create a 1-click undo checkpoint</span>
-          </button>
-        </div>
-      </section>` : ''}
+        <button type="button" class="btn btn-sm" style="height:24px;padding:0 9px;font-size:11px" data-action="dismiss-guide">Dismiss</button>
+      </div>` : ''}
 
     <div class="kpi-grid">
       <section class="card kpi-card">
@@ -1937,83 +1874,92 @@ function sharesViewHtml() {
 
   return `
     <div class="page-header">
-      <div><h1 class="page-title">Shares &amp; Vault</h1><p class="page-sub">Network shared folders and real files stored in ${escapeHtml(state.hostInfo.storageRoot || '/srv/homelab')}.</p></div>
-      <div class="tabs-bar">
-        <button type="button" class="tab-btn ${state.sharesTab === 'shares' ? 'active' : ''}" data-action="shares-tab" data-tab="shares">Shared Folders (${state.shares.length})</button>
-        <button type="button" class="tab-btn ${state.sharesTab === 'vault' ? 'active' : ''}" data-action="shares-tab" data-tab="vault">File Explorer</button>
+      <div><h1 class="page-title">Folders &amp; Vault</h1><p class="page-sub">Network shared folders and files stored in ${escapeHtml(state.hostInfo.storageRoot || '/srv/homelab')}.</p></div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="tabs-bar">
+          <button type="button" class="tab-btn ${state.sharesTab === 'shares' ? 'active' : ''}" data-action="shares-tab" data-tab="shares">Shared Folders (${state.shares.length})</button>
+          <button type="button" class="tab-btn ${state.sharesTab === 'vault' ? 'active' : ''}" data-action="shares-tab" data-tab="vault">File Explorer</button>
+        </div>
+        ${state.sharesTab === 'shares' ? `
+          <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Remote</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="open-add-share">${navIcon('plus', 13)} New Folder</button>` : ''}
       </div>
-    </div>
-
-    <div class="helper-banner">
-      ${navIcon('shares', 16)}
-      <div><strong>How this works:</strong> Shared Folders appear automatically on Windows/Mac (<strong>SMB</strong>) and Linux (<strong>NFS</strong>). Keep <strong>appdata</strong> on Fast Cache so your apps feel snappy.</div>
     </div>
 
     ${state.sharesTab === 'shares' ? `
-      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 14)} Mount Remote Share</button>
-        <button type="button" class="btn btn-primary btn-sm" data-action="open-add-share">${navIcon('plus', 14)} New Shared Folder</button>
-      </div>
-      <section class="card">
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Folder</th><th>Speed / Cache Mode</th><th>Windows/Mac</th><th>Linux</th><th>Access</th><th>Size</th><th style="text-align:right">Actions</th></tr></thead>
-            <tbody>
-              ${state.shares.map((sh) => {
-                const locked = state.settings.safeMode !== false && sh.name === 'appdata';
-                return `
-                  <tr>
-                    <td>
-                      <button type="button" style="background:transparent;border:none;padding:0;text-align:left" data-action="browse-share" data-name="${escapeHtml(sh.name)}">
-                        <div style="font-weight:600;color:var(--sky-hover)">/mnt/user/${escapeHtml(sh.name)}</div>
-                        <div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(sh.comment)}</div>
-                      </button>
-                    </td>
-                    <td><select class="acl-select" data-share-cache="${escapeHtml(sh.id)}">${Object.entries(CACHE_LABELS).map(([k, lbl]) => `<option value="${k}" ${sh.cachePolicy === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`).join('')}</select></td>
-                    <td><label class="switch"><input type="checkbox" data-share-smb="${escapeHtml(sh.id)}" ${sh.smbEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></td>
-                    <td><label class="switch"><input type="checkbox" data-share-nfs="${escapeHtml(sh.id)}" ${sh.nfsEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></td>
-                    <td><span class="pill ${sh.security === 'public' ? 'warn' : sh.security === 'private' ? 'sky' : 'ok'}">${escapeHtml(sh.security)}</span></td>
-                    <td class="mono">${fmtGb(sh.usedGb)}</td>
-                    <td style="text-align:right">
-                      <div style="display:inline-flex;gap:6px">
-                        <button type="button" class="btn btn-sm" data-action="browse-share" data-name="${escapeHtml(sh.name)}">Browse</button>
-                        ${locked ? `<span class="pill ok" title="Core config share protected by Safe Mode">${navIcon('shield', 12)} Safe</span>` : `<button type="button" class="btn btn-danger btn-sm" data-action="delete-share" data-id="${escapeHtml(sh.id)}">${navIcon('trash', 13)}</button>`}
-                      </div>
-                    </td>
-                  </tr>`;
-              }).join('')}
-            </tbody>
-          </table>
+      <section>
+        <div class="folders-grid">
+          ${state.shares.map((sh) => {
+            const locked = state.settings.safeMode !== false && sh.name === 'appdata';
+            return `
+              <div class="folder-card">
+                <div class="folder-card-top">
+                  <button type="button" class="folder-card-open" data-action="browse-share" data-name="${escapeHtml(sh.name)}" title="Open /mnt/user/${escapeHtml(sh.name)} in File Explorer">
+                    <div class="folder-icon-well">${navIcon('shares', 19)}</div>
+                    <div style="min-width:0">
+                      <div class="folder-card-title">${escapeHtml(sh.name)}</div>
+                      <div class="folder-card-path">/mnt/user/${escapeHtml(sh.name)}</div>
+                    </div>
+                  </button>
+                  <span class="mono" style="font-size:11.5px;font-weight:600;color:var(--text-secondary);flex-shrink:0">${fmtGb(sh.usedGb)}</span>
+                </div>
+                <div class="folder-card-desc">${escapeHtml(sh.comment || 'Network shared folder')}</div>
+                <div class="folder-card-badges">
+                  <span class="pill ${sh.security === 'public' ? 'warn' : sh.security === 'private' ? 'sky' : 'ok'}">${escapeHtml(sh.security)}</span>
+                  <select class="acl-select" style="font-size:11px;padding:2px 6px" data-share-cache="${escapeHtml(sh.id)}" aria-label="Speed / Cache mode for ${escapeHtml(sh.name)}">${Object.entries(CACHE_LABELS).map(([k, lbl]) => `<option value="${k}" ${sh.cachePolicy === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`).join('')}</select>
+                </div>
+                <div class="folder-card-controls">
+                  <div class="folder-proto-toggles">
+                    <label class="folder-proto-toggle" title="Windows &amp; Mac (SMB)"><span>SMB</span><label class="switch"><input type="checkbox" data-share-smb="${escapeHtml(sh.id)}" ${sh.smbEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
+                    <label class="folder-proto-toggle" title="Linux (NFS)"><span>NFS</span><label class="switch"><input type="checkbox" data-share-nfs="${escapeHtml(sh.id)}" ${sh.nfsEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
+                  </div>
+                  <div style="display:inline-flex;gap:6px;align-items:center">
+                    <button type="button" class="btn btn-sm" data-action="browse-share" data-name="${escapeHtml(sh.name)}">Open</button>
+                    ${locked ? `<span class="pill ok" title="Core config share protected by Safe Mode">${navIcon('shield', 11)} Safe</span>` : `<button type="button" class="btn btn-danger btn-sm" data-action="delete-share" data-id="${escapeHtml(sh.id)}" aria-label="Delete ${escapeHtml(sh.name)}">${navIcon('trash', 12)}</button>`}
+                  </div>
+                </div>
+              </div>`;
+          }).join('')}
         </div>
       </section>
+
       <section class="card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">Mounted Remote Network Shares (SMB / NFS)</h2>
-            <span class="card-meta">${(state.remoteShares || []).length} remote ${(state.remoteShares || []).length === 1 ? 'mount' : 'mounts'} · Passwords are never saved in backups or state.json.</span>
+            <h2 class="card-title">Remote Network Folders (${(state.remoteShares || []).length})</h2>
+            <span class="card-meta">Connect external SMB or NFS shares to browse right in your Vault (passwords are never saved).</span>
           </div>
-          <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Share</button>
+          <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Remote</button>
         </div>
         ${(state.remoteShares || []).length === 0 ? `
-          <div class="empty-box" style="padding:22px">No remote NAS shares mounted yet. Connect an external SMB/CIFS (<span class="mono">//192.168.1.10/media</span>) or NFS export (<span class="mono">192.168.1.10:/export/media</span>) to browse it right in your Vault.</div>`
+          <div class="empty-box" style="padding:18px">No remote folders mounted yet. Click <strong>Mount Remote</strong> to connect an SMB (<span class="mono">//192.168.1.10/media</span>) or NFS export.</div>`
         : `
-          <div class="table-wrap"><table class="data-table">
-            <thead><tr><th>Mount Path</th><th>Protocol</th><th>Server Path</th><th>Account</th><th>Auto-Mount</th><th style="text-align:right">Actions</th></tr></thead>
-            <tbody>
-              ${(state.remoteShares || []).map((r) => `
-                <tr>
-                  <td><div style="font-weight:600;color:var(--sky-hover)">${escapeHtml(r.mountPath)}</div><div class="mono" style="font-size:11px;color:var(--text-muted)">Vault: ${escapeHtml(r.vaultPath)}</div></td>
-                  <td><span class="pill sky">${escapeHtml(r.protocol.toUpperCase())}</span></td>
-                  <td class="mono" style="font-size:12px">${escapeHtml(r.serverPath)}</td>
-                  <td class="mono" style="font-size:12px;color:var(--text-secondary)">${escapeHtml(r.username || 'guest')}</td>
-                  <td>${r.persistFstab ? '<span class="pill ok">fstab</span>' : '<span class="card-meta">Session</span>'}</td>
-                  <td style="text-align:right"><div style="display:inline-flex;gap:6px">
-                    <button type="button" class="btn btn-sm" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">Browse</button>
+          <div class="folders-grid">
+            ${(state.remoteShares || []).map((r) => `
+              <div class="folder-card">
+                <div class="folder-card-top">
+                  <button type="button" class="folder-card-open" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">
+                    <div class="folder-icon-well remote">${navIcon('link', 18)}</div>
+                    <div style="min-width:0">
+                      <div class="folder-card-title">${escapeHtml(r.mountName)}</div>
+                      <div class="folder-card-path">${escapeHtml(r.mountPath)}</div>
+                    </div>
+                  </button>
+                  <span class="pill sky">${escapeHtml(r.protocol.toUpperCase())}</span>
+                </div>
+                <div class="folder-card-desc mono" style="font-size:11px">${escapeHtml(r.serverPath)}</div>
+                <div class="folder-card-controls">
+                  <div style="display:flex;gap:6px;align-items:center">
+                    <span class="pill">${escapeHtml(r.username || 'guest')}</span>
+                    ${r.persistFstab ? '<span class="pill ok">Auto-Mount</span>' : '<span class="card-meta">Session</span>'}
+                  </div>
+                  <div style="display:inline-flex;gap:6px">
+                    <button type="button" class="btn btn-sm" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">Open</button>
                     <button type="button" class="btn btn-danger btn-sm" data-action="unmount-remote-share" data-id="${escapeHtml(r.id)}" data-name="${escapeHtml(r.mountName)}">Unmount</button>
-                  </div></td>
-                </tr>`).join('')}
-            </tbody>
-          </table></div>`}
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>`}
       </section>`
     : `
       <div class="vault-layout">
@@ -2039,8 +1985,8 @@ function sharesViewHtml() {
               <button type="button" class="btn btn-primary btn-sm" data-action="vault-upload-trigger">${navIcon('upload', 13)} Upload</button>
               <input id="vault-upload-input" type="file" style="display:none" />
               <div class="tabs-bar">
-                <button type="button" class="tab-btn ${state.vaultView === 'list' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="list">List</button>
                 <button type="button" class="tab-btn ${state.vaultView === 'grid' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="grid">Grid</button>
+                <button type="button" class="tab-btn ${state.vaultView === 'list' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="list">List</button>
               </div>
             </div>
           </div>
@@ -2064,11 +2010,16 @@ function sharesViewHtml() {
               : state.vaultView === 'grid'
                 ? `<div class="files-grid">${entries.map((e) => `
                   <div class="file-tile">
-                    <button type="button" style="background:transparent;border:none;display:flex;flex-direction:column;align-items:center;gap:8px" data-action="vault-open" data-path="${escapeHtml(e.path)}" data-kind="${e.kind}">
-                      ${navIcon(e.kind === 'folder' ? 'shares' : 'file', 30)}
-                      <span style="font-size:12.5px;word-break:break-word">${escapeHtml(e.name)}</span>
+                    <button type="button" style="background:transparent;border:none;display:flex;flex-direction:column;align-items:center;gap:8px;width:100%" data-action="vault-open" data-path="${escapeHtml(e.path)}" data-kind="${e.kind}">
+                      <div class="file-tile-icon ${e.kind === 'folder' ? 'is-folder' : ''}">${navIcon(e.kind === 'folder' ? 'shares' : 'file', 22)}</div>
+                      <span style="font-size:12.5px;font-weight:500;word-break:break-word;line-height:1.3">${escapeHtml(e.name)}</span>
                     </button>
-                    <span class="mono" style="font-size:10.5px;color:var(--text-muted)">${e.kind === 'folder' ? 'DIR' : fmtBytes(e.sizeBytes)}</span>
+                    <span class="mono" style="font-size:10.5px;color:var(--text-muted)">${e.kind === 'folder' ? 'Folder' : fmtBytes(e.sizeBytes)}</span>
+                    <div class="file-tile-actions">
+                      ${e.kind === 'file' ? `<a class="btn btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" href="/api/files/download?path=${encodeURIComponent(e.path)}" title="Download">${navIcon('download', 11)}</a>` : ''}
+                      <button type="button" class="btn btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" data-action="vault-rename" data-path="${escapeHtml(e.path)}" data-name="${escapeHtml(e.name)}" title="Rename">Rename</button>
+                      <button type="button" class="btn btn-danger btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" data-action="vault-delete" data-path="${escapeHtml(e.path)}" title="Delete">${navIcon('trash', 11)}</button>
+                    </div>
                   </div>`).join('')}</div>`
                 : `<div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th style="text-align:right">Actions</th></tr></thead><tbody>
                   ${entries.map((e) => `
