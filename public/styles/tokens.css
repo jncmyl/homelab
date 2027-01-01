@@ -4,15 +4,15 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --bg-canvas: #080B10;
-  --bg-rail: rgba(15, 22, 33, 0.42);
-  --bg-topbar: rgba(15, 22, 33, 0.38);
-  --bg-card: rgba(16, 23, 35, 0.40);
-  --bg-card-hover: rgba(25, 36, 54, 0.54);
-  --bg-elevated: #121822;
-  --bg-inset: rgba(12, 18, 28, 0.38);
+  --bg-rail: rgba(10, 15, 24, 0.12);
+  --bg-topbar: rgba(10, 15, 24, 0.12);
+  --bg-card: rgba(10, 15, 24, 0.12);
+  --bg-card-hover: rgba(18, 26, 40, 0.22);
+  --bg-elevated: rgba(14, 20, 31, 0.72);
+  --bg-inset: rgba(8, 12, 20, 0.10);
 
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --border: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.22);
 
   --text-primary: #F1F5F9;
   --text-secondary: #C5D2E3;
@@ -32,7 +32,7 @@
   --coral: #EF4444;
   --coral-soft: rgba(239, 68, 68, 0.14);
 
-  --backdrop-opacity: 0.58;
+  --backdrop-opacity: 0.90;
   --rail-width: 192px;
   --topbar-height: 52px;
 

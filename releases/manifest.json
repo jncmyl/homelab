@@ -1,0 +1,9 @@
+{
+  "product": "HomeLab",
+  "version": "1.5.2",
+  "publishedAt": "2027-01-01T19:56:26.188Z",
+  "tarballUrl": "/releases/homelab.tar.gz",
+  "sha256": "09a3ed15493277f8a661a0244de2a0f3830e6868ff190996fee888f5caa33d04",
+  "sizeBytes": 11255442,
+  "notes": "Hardened non-root service, HTTP security headers & CSP, symlink-safe Vault, SHA-256 verified updates with auto-rollback, and Homelab 5 telemetry & remote shares."
+}

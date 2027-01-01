@@ -99,13 +99,18 @@ export const api = {
   markLogsRead: () => request('/api/logs/read', { method: 'POST' }),
   clearLogs: () => request('/api/logs', { method: 'DELETE' }),
 
-  // Vault Filesystem
-  listFiles: (p = '/') => request(`/api/files?path=${encodeURIComponent(p)}`),
-  readFile: (p) => request(`/api/files/content?path=${encodeURIComponent(p)}`),
-  createFolder: (p) => request('/api/files/folder', { method: 'POST', body: JSON.stringify({ path: p }) }),
-  writeFile: (p, content, encoding = 'utf8') => request('/api/files/write', { method: 'POST', body: JSON.stringify({ path: p, content, encoding }) }),
-  renameFile: (oldPath, newName) => request('/api/files/rename', { method: 'POST', body: JSON.stringify({ oldPath, newName }) }),
-  deleteFile: (p) => request(`/api/files?path=${encodeURIComponent(p)}`, { method: 'DELETE' }),
+  // Vault & System Root Filesystem
+  listFiles: (p = '/', scope = 'vault') => request(`/api/files?path=${encodeURIComponent(p)}&scope=${encodeURIComponent(scope)}`),
+  readFile: (p, scope = 'vault') => request(`/api/files/content?path=${encodeURIComponent(p)}&scope=${encodeURIComponent(scope)}`),
+  createFolder: (p, scope = 'vault') => request('/api/files/folder', { method: 'POST', body: JSON.stringify({ path: p, scope }) }),
+  writeFile: (p, content, encoding = 'utf8', scope = 'vault') => request('/api/files/write', { method: 'POST', body: JSON.stringify({ path: p, content, encoding, scope }) }),
+  renameFile: (oldPath, newName, scope = 'vault') => request('/api/files/rename', { method: 'POST', body: JSON.stringify({ oldPath, newName, scope }) }),
+  deleteFile: (p, scope = 'vault') => request(`/api/files?path=${encodeURIComponent(p)}&scope=${encodeURIComponent(scope)}`, { method: 'DELETE' }),
 
   execTerminal: (command, cwd) => request('/api/terminal/exec', { method: 'POST', body: JSON.stringify({ command, cwd }) }),
+
+  // Custom Avatars & Backgrounds
+  uploadCustomAsset: (kind, name, dataBase64, ext) => request('/api/assets/upload', { method: 'POST', body: JSON.stringify({ kind, name, dataBase64, ext }) }),
+  addCustomAssetUrl: (kind, name, url) => request('/api/assets/url', { method: 'POST', body: JSON.stringify({ kind, name, url }) }),
+  deleteCustomAsset: (kind, id) => request(`/api/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

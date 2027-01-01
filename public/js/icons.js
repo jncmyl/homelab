@@ -11,8 +11,117 @@ export function safeHex(color) {
   return /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : '#0EA5E9';
 }
 
-export const homelabLogoSvg = (size = 30) => `
-  <img class="hl-logo-img" src="/icons/homelab-dragon.png" width="${size}" height="${size}" alt="" aria-hidden="true" decoding="async" />`;
+export const BRAND_BADGES = [
+  { id: 'dragon', name: 'Emerald Dragon', category: 'Mythic & Cyber', url: '/icons/homelab-dragon.png' },
+  { id: 'phoenix', name: 'Solar Phoenix', category: 'Mythic & Cyber', url: '/icons/badge-phoenix.jpg' },
+  {
+    id: 'cyber-wolf',
+    name: 'Cyber Shield',
+    category: 'Mythic & Cyber',
+    bg: 'radial-gradient(circle at 30% 25%, #0EA5E9, #1E1B4B 85%)',
+    svg: '<defs><linearGradient id="bgShield" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#6366F1"/></linearGradient></defs><path d="M12 2.5l8 3.5v6c0 4.9-3.4 8.4-8 9.8-4.6-1.4-8-4.9-8-9.8V6l8-3.5z" fill="url(#bgShield)" stroke="#BAE6FD" stroke-width="1.2"/><path d="M12 5.2l5.5 2.4v4.4c0 3.4-2.3 5.9-5.5 7-3.2-1.1-5.5-3.6-5.5-7V7.6L12 5.2z" fill="#0F172A" opacity="0.72"/><path d="M9.2 11.5l2.8 2.8 3.2-3.4" stroke="#38BDF8" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+  { id: 'server-rack', name: 'NAS Rack', category: 'Hardware & Tech', url: '/icons/badge-nas-rack.jpg' },
+  {
+    id: 'terminal-cube',
+    name: 'Root Cube',
+    category: 'Hardware & Tech',
+    bg: 'radial-gradient(circle at 30% 25%, #22C55E, #052E16 85%)',
+    svg: '<defs><linearGradient id="bgCube" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4ADE80"/><stop offset="100%" stop-color="#0D9488"/></linearGradient></defs><path d="M12 2.8l8 4.6v9.2L12 21.2l-8-4.6V7.4L12 2.8z" fill="url(#bgCube)" stroke="#DCFCE7" stroke-width="1.1"/><path d="M12 3.2l7.5 4.3L12 11.8 4.5 7.5 12 3.2z" fill="#BBF7D0" opacity="0.45"/><path d="M7.8 11.2l2.8 2.2-2.8 2.2m4.8 0h3.6" stroke="#052E16" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  {
+    id: 'circuit-core',
+    name: 'Silicon Core',
+    category: 'Hardware & Tech',
+    bg: 'radial-gradient(circle at 30% 25%, #A855F7, #1E1B4B 85%)',
+    svg: '<defs><linearGradient id="bgCore" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#C084FC"/><stop offset="100%" stop-color="#4F46E5"/></linearGradient></defs><path d="M9 2.8v3.2m6-3.2v3.2M9 18v3.2m6-3.2v3.2M2.8 9H6m-3.2 6H6m12-6h3.2M18 15h3.2" stroke="#E9D5FF" stroke-width="1.6" stroke-linecap="round"/><rect x="6" y="6" width="12" height="12" rx="2.8" fill="url(#bgCore)" stroke="#F3E8FF" stroke-width="1.2"/><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.2" fill="#0F172A" stroke="#38BDF8" stroke-width="1"/>',
+  },
+  { id: 'orbital', name: 'Orbital Node', category: 'Space & Minimal', url: '/icons/badge-orbital.jpg' },
+  {
+    id: 'aurora-hex',
+    name: 'Aurora Hex',
+    category: 'Space & Minimal',
+    bg: 'radial-gradient(circle at 30% 25%, #EC4899, #312E81 85%)',
+    svg: '<defs><linearGradient id="bgHex" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F472B6"/><stop offset="100%" stop-color="#6366F1"/></linearGradient></defs><polygon points="12 2.6 20.2 7.3 20.2 16.7 12 21.4 3.8 16.7 3.8 7.3" fill="url(#bgHex)" stroke="#FCE7F3" stroke-width="1.2"/><polygon points="12 5.8 17.4 8.9 17.4 15.1 12 18.2 6.6 15.1 6.6 8.9" fill="#0F172A" opacity="0.65"/><circle cx="12" cy="12" r="2.6" fill="#38BDF8"/>',
+  },
+  {
+    id: 'monogram',
+    name: 'Minimal HL',
+    category: 'Space & Minimal',
+    bg: 'radial-gradient(circle at 30% 25%, #38BDF8, #0F172A 85%)',
+    svg: '<defs><linearGradient id="bgMono" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#64748B"/></linearGradient></defs><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="url(#bgMono)" opacity="0.2" stroke="#94A3B8" stroke-width="1.1"/><path d="M6.2 7v10M6.2 12h4.8m0-5v10M14.5 7v10h4" stroke="#F8FAFC" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+];
+
+export const AVATARS = [
+  { id: 'cyber-owl', name: 'Cyber Owl', category: 'Guardians', url: '/icons/avatar-cyber-owl.jpg' },
+  { id: 'shadow-fox', name: 'Shadow Fox', category: 'Guardians', url: '/icons/avatar-shadow-fox.jpg' },
+  {
+    id: 'emerald-wyrm',
+    name: 'Dragon Keeper',
+    category: 'Guardians',
+    bg: 'radial-gradient(circle at 30% 20%, #10B981, #064E3B 75%, #022C22 100%)',
+    svg: '<defs><linearGradient id="avWyrm" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6EE7B7"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs><path d="M6 16.5C6 11.5 8.5 7 12 4.5c3.5 2.5 6 7 6 12l-6 3.5-6-3.5z" fill="url(#avWyrm)" stroke="#D1FAE5" stroke-width="1.1"/><path d="M7.5 8.5l2 2.5M16.5 8.5l-2 2.5" stroke="#A7F3D0" stroke-width="1.4" stroke-linecap="round"/><circle cx="9.7" cy="12.5" r="1.3" fill="#064E3B"/><circle cx="14.3" cy="12.5" r="1.3" fill="#064E3B"/><circle cx="9.7" cy="12.5" r="0.6" fill="#FDE047"/><circle cx="14.3" cy="12.5" r="0.6" fill="#FDE047"/><path d="M10.5 16.2h3" stroke="#ECFDF5" stroke-width="1.2" stroke-linecap="round"/>',
+  },
+  { id: 'neon-bot', name: 'Neon Bot', category: 'Cyber & Tech', url: '/icons/avatar-neon-bot.jpg' },
+  {
+    id: 'terminal-ghost',
+    name: 'Root Ghost',
+    category: 'Cyber & Tech',
+    bg: 'radial-gradient(circle at 30% 25%, #818CF8, #1E1B4B 85%)',
+    svg: '<defs><linearGradient id="avGhost" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#E0E7FF"/><stop offset="100%" stop-color="#6366F1"/></linearGradient></defs><path d="M5.5 19v-7.5a6.5 6.5 0 0 1 13 0V19l-2.2-1.8-2.1 1.8-2.2-1.8-2.2 1.8-2.1-1.8L5.5 19z" fill="url(#avGhost)" stroke="#EEF2FF" stroke-width="1"/><rect x="8" y="9.8" width="2.4" height="3" rx="1" fill="#1E1B4B"/><rect x="13.6" y="9.8" width="2.4" height="3" rx="1" fill="#1E1B4B"/><circle cx="9.2" cy="10.8" r="0.6" fill="#38BDF8"/><circle cx="14.8" cy="10.8" r="0.6" fill="#38BDF8"/>',
+  },
+  {
+    id: 'cyber-visor',
+    name: 'Cyber Visor',
+    category: 'Cyber & Tech',
+    bg: 'radial-gradient(circle at 30% 25%, #EC4899, #3B0764 85%)',
+    svg: '<defs><linearGradient id="avVisor" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F472B6"/><stop offset="100%" stop-color="#7E22CE"/></linearGradient></defs><circle cx="12" cy="12" r="7.2" fill="url(#avVisor)" stroke="#FBCFE8" stroke-width="1.1"/><rect x="6.5" y="9.2" width="11" height="4.2" rx="2" fill="#0F172A" stroke="#38BDF8" stroke-width="0.9"/><path d="M8 11.3h8" stroke="#22D3EE" stroke-width="1.4" stroke-linecap="round"/><path d="M9.5 15.8c1.5.8 3.5.8 5 0" stroke="#FCE7F3" stroke-width="1.1" stroke-linecap="round"/>',
+  },
+  {
+    id: 'astronaut',
+    name: 'Astro Node',
+    category: 'Space & Minimal',
+    bg: 'radial-gradient(circle at 30% 25%, #0284C7, #090D16 85%)',
+    svg: '<defs><linearGradient id="avAstro" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#94A3B8"/></linearGradient></defs><circle cx="12" cy="10.5" r="5.5" fill="url(#avAstro)" stroke="#E2E8F0" stroke-width="1"/><rect x="8.2" y="8.2" width="7.6" height="4.6" rx="2.1" fill="#0F172A"/><path d="M9.5 9.8c1.2-.5 3.5-.5 4.8 0" stroke="#38BDF8" stroke-width="1.2" stroke-linecap="round"/><path d="M6.2 19.2a6 6 0 0 1 11.6 0" fill="#CBD5E1" stroke="#F1F5F9" stroke-width="1"/>',
+  },
+  {
+    id: 'rocket-pilot',
+    name: 'Launch Pilot',
+    category: 'Space & Minimal',
+    bg: 'radial-gradient(circle at 30% 25%, #8B5CF6, #0F172A 85%)',
+    svg: '<defs><linearGradient id="avRocket" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#A78BFA"/></linearGradient></defs><path d="M12 3.5c3.2 2.8 4.4 6.5 4.4 10l-4.4 3.2-4.4-3.2c0-3.5 1.2-7.2 4.4-10z" fill="url(#avRocket)" stroke="#EDE9FE" stroke-width="1.1"/><circle cx="12" cy="10.2" r="2" fill="#0F172A" stroke="#38BDF8" stroke-width="1"/><path d="M10.2 17.2l1.8 3.2 1.8-3.2" fill="#F59E0B"/>',
+  },
+  {
+    id: 'sysadmin',
+    name: 'SysAdmin',
+    category: 'Space & Minimal',
+    bg: 'radial-gradient(circle at 30% 25%, #475569, #0F172A 85%)',
+    svg: '<defs><linearGradient id="avAdmin" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#64748B"/></linearGradient></defs><circle cx="12" cy="9" r="3.4" fill="url(#avAdmin)"/><path d="M6 19a6 6 0 0 1 12 0z" fill="url(#avAdmin)"/><circle cx="16.8" cy="16.5" r="2.3" fill="#10B981" stroke="#0F172A" stroke-width="1.1"/><path d="M15.8 16.5l.7.7 1.3-1.4" stroke="#fff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>',
+  },
+];
+
+export const homelabLogoSvg = (size = 30, badgeId = 'dragon') => {
+  const b = BRAND_BADGES.find((x) => x.id === badgeId) || BRAND_BADGES[0];
+  if (b.url) {
+    return `<img class="hl-logo-img" src="${escapeHtml(b.url)}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;object-fit:cover" alt="" aria-hidden="true" decoding="async" />`;
+  }
+  const inner = Math.round(size * 0.72);
+  return `<span class="hl-logo-img hl-custom-badge" style="width:${size}px;height:${size}px;background:${b.bg};display:inline-flex;align-items:center;justify-content:center" aria-hidden="true"><svg width="${inner}" height="${inner}" viewBox="0 0 24 24" fill="none">${b.svg}</svg></span>`;
+};
+
+export const avatarHtml = (avatarId = 'cyber-owl', size = 28, customAvatars = []) => {
+  const custom = Array.isArray(customAvatars) ? customAvatars.find((x) => x.id === avatarId) : null;
+  if (custom?.url) {
+    return `<img class="hl-avatar-badge" src="${escapeHtml(custom.url)}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;object-fit:cover" alt="" aria-hidden="true" decoding="async" />`;
+  }
+  const av = AVATARS.find((x) => x.id === avatarId) || AVATARS[0];
+  if (av.url) {
+    return `<img class="hl-avatar-badge" src="${escapeHtml(av.url)}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;object-fit:cover" alt="" aria-hidden="true" decoding="async" />`;
+  }
+  const inner = Math.round(size * 0.72);
+  return `<span class="hl-avatar-badge" style="width:${size}px;height:${size}px;background:${av.bg}" aria-hidden="true"><svg width="${inner}" height="${inner}" viewBox="0 0 24 24" fill="none">${av.svg}</svg></span>`;
+};
 
 export const navIcon = (name, size = 17) => {
   const map = {

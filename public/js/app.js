@@ -1,13 +1,19 @@
 import { api } from './api.js';
 import { generateComposeYaml, parseComposeYaml } from './composeParser.js';
-import { appIconHtml, escapeHtml, homelabLogoSvg, navIcon } from './icons.js';
+import { appIconHtml, AVATARS, avatarHtml, BRAND_BADGES, escapeHtml, homelabLogoSvg, navIcon } from './icons.js';
 
 const BACKDROPS = [
-  { id: 'obsidian', name: 'Stealth Obsidian', url: '' },
-  { id: 'alpine-dusk', name: 'Alpine Dusk', url: '/wallpapers/alpine-dusk.jpg' },
-  { id: 'nordic-fjord', name: 'Nordic Fjord', url: '/wallpapers/nordic-fjord.jpg' },
-  { id: 'desert-dunes', name: 'Desert Dunes', url: '/wallpapers/desert-dunes.jpg' },
-  { id: 'arctic-glass', name: 'Arctic Slate', url: '/wallpapers/arctic-glass.jpg' },
+  { id: 'alpine-dusk', name: 'Alpine Dusk', category: 'Nature', url: '/wallpapers/alpine-dusk.jpg' },
+  { id: 'nordic-fjord', name: 'Nordic Fjord', category: 'Nature', url: '/wallpapers/nordic-fjord.jpg' },
+  { id: 'desert-dunes', name: 'Desert Dunes', category: 'Nature', url: '/wallpapers/desert-dunes.jpg' },
+  { id: 'arctic-glass', name: 'Arctic Slate', category: 'Nature', url: '/wallpapers/arctic-glass.jpg' },
+  { id: 'bioluminescent-forest', name: 'Bioluminescent Forest', category: 'Nature', url: '/wallpapers/bioluminescent-forest.jpg' },
+  { id: 'steampunk-brass', name: 'Steampunk Workshop', category: 'Steampunk', url: '/wallpapers/steampunk-brass.jpg' },
+  { id: 'neon-aurora', name: 'Neon Aurora', category: 'Cyber & Neon', url: '/wallpapers/neon-aurora.jpg' },
+  { id: 'cyber-grid', name: 'Cyber Monolith', category: 'Cyber & Neon', url: '/wallpapers/cyber-grid.jpg' },
+  { id: 'synth-horizon', name: 'Synth Horizon', category: 'Cyber & Neon', url: '/wallpapers/synth-horizon.jpg' },
+  { id: 'scifi-orbital', name: 'Sci-Fi Orbital', category: 'Sci-Fi & Space', url: '/wallpapers/scifi-orbital.jpg' },
+  { id: 'deep-nebula', name: 'Deep Nebula', category: 'Sci-Fi & Space', url: '/wallpapers/deep-nebula.jpg' },
 ];
 
 const SEARCH_URLS = {
@@ -160,9 +166,11 @@ const state = {
     title: 'Homelab Command Center',
     showNodeStrip: 'auto',
     showNodeBadges: 'auto',
-    defaultCategoryOrder: ['Media', 'Downloads', 'Network & Security', 'Smart Home', 'AI & Automation', 'System'],
+    defaultCategoryOrder: ['Media', 'Downloads', 'Network & Security', 'Smart Home', 'Productivity & Docs', 'Backups & Sync', 'AI & Automation', 'System'],
     backdrop: 'alpine-dusk',
-    backdropOpacity: 0.58,
+    backdropOpacity: 0.90,
+    brandBadge: 'dragon',
+    avatar: 'cyber-owl',
     searchEngine: 'google',
     clockFormat: '24h',
     safeMode: true,
@@ -221,6 +229,10 @@ const state = {
   terminalMode: 'pty',
   storageTab: 'drives',
   appsTab: 'installed',
+  settingsTab: 'general',
+  badgeCat: 'All',
+  avatarCat: 'All',
+  backdropCat: 'All',
   appFilter: 'all',
   storeCategory: 'All',
   storeSearch: '',
@@ -230,6 +242,7 @@ const state = {
 
   sharesTab: 'shares',
   vaultPath: '/',
+  vaultScope: 'vault',
   vaultEntries: [],
   vaultView: 'grid',
   vaultSearch: '',
@@ -316,9 +329,13 @@ function installCommand() {
 
 function applyBackdrop() {
   const layer = document.getElementById('hl-backdrop-layer');
-  const wp = BACKDROPS.find((b) => b.id === state.settings.backdrop) || BACKDROPS[0];
-  if (layer) layer.style.backgroundImage = wp.url ? `url("${wp.url}")` : 'none';
-  document.documentElement.style.setProperty('--backdrop-opacity', wp.url ? String(state.settings.backdropOpacity ?? 0.58) : '0');
+  const all = [...BACKDROPS, ...(state.settings.customBackdrops || [])];
+  const wp = all.find((b) => b.id === state.settings.backdrop) || BACKDROPS[0];
+  const hasVisual = Boolean(wp.url || wp.gradient);
+  if (layer) {
+    layer.style.backgroundImage = wp.url ? `url("${wp.url}")` : wp.gradient || 'none';
+  }
+  document.documentElement.style.setProperty('--backdrop-opacity', hasVisual ? String(state.settings.backdropOpacity ?? 0.90) : '0');
 }
 
 function arrayTotals() {
@@ -474,12 +491,14 @@ async function refreshState(rerender = true) {
   }
 }
 
-async function loadVault(relPath = state.vaultPath) {
+async function loadVault(relPath = state.vaultPath, scope = state.vaultScope) {
   try {
-    const res = await api.listFiles(relPath);
+    const activeScope = scope === 'root' && state.settings.safeMode === false ? 'root' : 'vault';
+    const res = await api.listFiles(relPath, activeScope);
+    state.vaultScope = res.scope === 'root' ? 'root' : 'vault';
     state.vaultPath = res.path;
     state.vaultEntries = res.entries;
-    if (state.view === 'shares' && state.sharesTab === 'vault') renderView();
+    if (state.view === 'shares') renderView();
   } catch (err) {
     if (!handleAuthExpired(err)) toast(err.message);
   }
@@ -608,9 +627,23 @@ function updateClock() {
 function updateLiveTelemetry() {
   const m = state.metrics;
   if (!m) return;
+  const cpuPct = Math.round(m.cpuPercent);
   const cpuVal = document.getElementById('kpi-cpu-val');
-  if (cpuVal) cpuVal.textContent = `${Math.round(m.cpuPercent)}%`;
+  if (cpuVal) cpuVal.textContent = `${cpuPct}%`;
   setRing('kpi-cpu-ring', m.cpuPercent, '#0EA5E9');
+  const cpuBar = document.getElementById('kpi-cpu-bar');
+  if (cpuBar) {
+    cpuBar.style.width = `${Math.min(100, Math.max(2, cpuPct))}%`;
+    cpuBar.style.background = cpuPct > 85 ? 'var(--amber)' : 'var(--sky)';
+  }
+  const railCpuBar = document.getElementById('rail-cpu-bar');
+  if (railCpuBar) {
+    railCpuBar.style.width = `${Math.min(100, Math.max(2, cpuPct))}%`;
+    railCpuBar.style.background = cpuPct > 85 ? 'var(--amber)' : 'var(--sky)';
+  }
+  const railCpuVal = document.getElementById('rail-cpu-val');
+  if (railCpuVal) railCpuVal.textContent = `${cpuPct}%`;
+
   const cpuLoad = document.getElementById('kpi-cpu-load');
   if (cpuLoad) cpuLoad.textContent = `Load ${m.loadAvg[0].toFixed(2)}`;
   const cpuSub = document.getElementById('kpi-cpu-sub');
@@ -622,9 +655,23 @@ function updateLiveTelemetry() {
       .join('');
   }
 
+  const memPct = Math.round(m.memory.percent);
   const memVal = document.getElementById('kpi-mem-val');
-  if (memVal) memVal.textContent = `${Math.round(m.memory.percent)}%`;
+  if (memVal) memVal.textContent = `${memPct}%`;
   setRing('kpi-mem-ring', m.memory.percent, '#10B981');
+  const memBar = document.getElementById('kpi-mem-bar');
+  if (memBar) {
+    memBar.style.width = `${Math.min(100, Math.max(2, memPct))}%`;
+    memBar.style.background = ringColor(memPct, '#10B981');
+  }
+  const railMemBar = document.getElementById('rail-mem-bar');
+  if (railMemBar) {
+    railMemBar.style.width = `${Math.min(100, Math.max(2, memPct))}%`;
+    railMemBar.style.background = ringColor(memPct, '#10B981');
+  }
+  const railMemVal = document.getElementById('rail-mem-val');
+  if (railMemVal) railMemVal.textContent = `${memPct}%`;
+
   const memBig = document.getElementById('kpi-mem-big');
   if (memBig) memBig.textContent = `${fmtBytes(m.memory.usedBytes)} used`;
   const memSub = document.getElementById('kpi-mem-sub');
@@ -642,6 +689,8 @@ function updateLiveTelemetry() {
   if (netRx) netRx.textContent = `↓ ${fmtRate(info.rxBps)}`;
   const netTx = document.getElementById('kpi-net-tx');
   if (netTx) netTx.textContent = `↑ ${fmtRate(info.txBps)}`;
+  const railNetVal = document.getElementById('rail-net-val');
+  if (railNetVal) railNetVal.textContent = `↓${fmtRate(info.rxBps)} ↑${fmtRate(info.txBps)}`;
   const netPill = document.getElementById('kpi-net-ts');
   if (netPill) {
     netPill.textContent = m.tailscaleIp ? `TS ${m.tailscaleIp}` : `${names.length} iface`;
@@ -680,7 +729,7 @@ function renderAuthGate() {
     <div class="auth-screen">
       <form id="${setup ? 'auth-setup-form' : 'auth-login-form'}" class="auth-card">
         <div class="auth-brand">
-          ${homelabLogoSvg(46)}
+          ${homelabLogoSvg(46, state.settings.brandBadge)}
           <div>
             <h1 class="auth-title">${setup ? 'Welcome to HomeLab' : 'Sign in to HomeLab'}</h1>
             <p class="auth-sub">${setup ? 'Create your local admin account to protect your server.' : 'Enter your local admin username and password.'}</p>
@@ -773,7 +822,7 @@ function renderRail() {
     { id: 'apps', label: 'Apps', icon: 'apps', badge: `${runningApps}/${state.installedApps.length}` },
     { sec: 'Storage' },
     { id: 'array', label: 'Storage', icon: 'array', badge: state.array.status === 'started' ? modeInfo.shortBadge : 'OFF' },
-    { id: 'shares', label: 'Folders', icon: 'shares', badge: String(state.shares.length) },
+    { id: 'shares', label: 'File Explorer', icon: 'shares', badge: String(state.shares.length) },
     { sec: 'System' },
     { id: 'vms', label: 'Virtual Machines', icon: 'vms', badge: `${runningVms}/${state.vms.length}` },
     { id: 'services', label: 'Services', icon: 'services', badge: `${onlineSvcs}/${state.services.length}` },
@@ -783,7 +832,7 @@ function renderRail() {
 
   rail.innerHTML = `
     <div class="hl-brand">
-      ${homelabLogoSvg(32)}
+      ${homelabLogoSvg(32, state.settings.brandBadge)}
       <div class="hl-brand-text">
         <span class="hl-brand-name">HomeLab</span>
         <span class="hl-brand-sub">${escapeHtml(state.settings.hostname)}.local</span>
@@ -799,6 +848,31 @@ function renderRail() {
           </button>`).join('')}
     </nav>
     <div class="hl-rail-foot">
+      ${(() => {
+        const m = state.metrics;
+        const cpuPct = m ? Math.round(m.cpuPercent) : 0;
+        const memPct = m ? Math.round(m.memory.percent) : 0;
+        const names = m ? Object.keys(m.network || {}) : [];
+        const iface = names.includes(state.selectedIface) ? state.selectedIface : names[0] || 'eth0';
+        const info = m?.network?.[iface] || { rxBps: 0, txBps: 0 };
+        return `
+          <div class="hl-rail-telemetry" aria-label="System Resources">
+            <div class="hl-rail-stat">
+              <span class="hl-rail-stat-label">CPU</span>
+              <div class="hl-rail-stat-bar"><div id="rail-cpu-bar" class="hl-rail-stat-fill" style="width:${m ? Math.max(2, cpuPct) : 0}%;background:${cpuPct > 85 ? 'var(--amber)' : 'var(--sky)'}"></div></div>
+              <span id="rail-cpu-val" class="hl-rail-stat-val">${m ? `${cpuPct}%` : '—'}</span>
+            </div>
+            <div class="hl-rail-stat">
+              <span class="hl-rail-stat-label">RAM</span>
+              <div class="hl-rail-stat-bar"><div id="rail-mem-bar" class="hl-rail-stat-fill" style="width:${m ? Math.max(2, memPct) : 0}%;background:${ringColor(memPct, '#10B981')}"></div></div>
+              <span id="rail-mem-val" class="hl-rail-stat-val">${m ? `${memPct}%` : '—'}</span>
+            </div>
+            <div class="hl-rail-stat net">
+              <span class="hl-rail-stat-label">NET</span>
+              <span id="rail-net-val" class="hl-rail-stat-val">${m ? `↓${fmtRate(info.rxBps)} ↑${fmtRate(info.txBps)}` : '—'}</span>
+            </div>
+          </div>`;
+      })()}
       <div class="hl-array-mini">
         <span style="display:inline-flex;align-items:center;gap:7px">
           <span class="dot ${state.array.status === 'started' ? (state.array.storageMode === 'parity' ? 'array' : 'ok') : 'stopped'}"></span>
@@ -835,6 +909,10 @@ function renderTopbar() {
       </button>
       ${state.updates?.updateAvailable ? `<button type="button" class="btn btn-sm" style="border-color:rgba(14,165,233,0.45);color:var(--sky-hover)" data-nav="settings" title="Update available">${navIcon('refresh', 13)} v${escapeHtml(state.updates.latestVersion)}</button>` : ''}
       <button type="button" class="btn btn-sm" id="install-linux-btn" data-action="open-install-modal">${navIcon('download', 13)} Install</button>
+      <button type="button" class="hl-avatar-btn" data-nav="settings" title="Customize Badge, Avatar &amp; Appearance">
+        ${avatarHtml(state.settings.avatar, 22, state.settings.customAvatars)}
+        <span>${escapeHtml(state.auth?.username || state.settings.hostname || 'admin')}</span>
+      </button>
       <div class="popover-wrap">
         <button type="button" class="icon-btn" aria-label="Notifications" data-action="toggle-notifs">
           ${navIcon('bell', 16)}
@@ -1029,7 +1107,40 @@ function hostDockerCardHtml(c) {
 }
 
 function clusterNodesStripHtml() {
-  if (!shouldShowNodeStrip()) return '';
+  if (!shouldShowNodeStrip()) {
+    const modeInfo = getStorageModeInfo(state.array.storageMode);
+    const healthyDisks = state.disks.filter((d) => d.smart?.status === 'PASSED').length;
+    const activeVms = state.vms.filter((v) => v.status === 'running').length;
+    const onlineSvcs = state.services.filter((s) => s.status === 'running').length;
+    return `
+      <section class="card cc-nodes-tile">
+        <div class="cc-section-head">
+          <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+            <h2 class="card-title" style="font-size:13.5px">Host &amp; Storage</h2>
+            <span class="pill ${state.array.status === 'started' ? 'ok' : 'warn'}">${escapeHtml(modeInfo.shortName)}</span>
+          </div>
+          <button type="button" class="btn btn-sm" data-nav="array">Manage Storage →</button>
+        </div>
+        <div class="sysres-grid">
+          <div class="sysres-cell">
+            <div class="sysres-cell-head"><span class="sysres-cell-label">Drives</span><span class="sysres-cell-val">${healthyDisks}/${state.disks.length}</span></div>
+            <div class="sysres-cell-sub">${state.array.status === 'started' ? 'Storage Online' : 'Storage Stopped'}</div>
+          </div>
+          <div class="sysres-cell">
+            <div class="sysres-cell-head"><span class="sysres-cell-label">File Explorer</span><span class="sysres-cell-val">${state.shares.length}</span></div>
+            <div class="sysres-cell-sub">File Explorer &amp; Shared Folders</div>
+          </div>
+          <div class="sysres-cell">
+            <div class="sysres-cell-head"><span class="sysres-cell-label">Virtual Machines</span><span class="sysres-cell-val">${activeVms}/${state.vms.length}</span></div>
+            <div class="sysres-cell-sub">Active VMs</div>
+          </div>
+          <div class="sysres-cell">
+            <div class="sysres-cell-head"><span class="sysres-cell-label">Services</span><span class="sysres-cell-val">${onlineSvcs}/${state.services.length}</span></div>
+            <div class="sysres-cell-sub">Core system daemons</div>
+          </div>
+        </div>
+      </section>`;
+  }
   const nodes = state.nodes || [];
   const onlineCount = nodes.filter((n) => n.status !== 'offline').length;
   const hasHealthUrl = nodes.some((n) => Boolean(n.healthUrl));
@@ -1042,7 +1153,7 @@ function clusterNodesStripHtml() {
   }
 
   return `
-    <section class="cc-nodes-section">
+    <section class="card cc-nodes-tile">
       <div class="cc-section-head">
         <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
           <h2 class="card-title" style="font-size:13.5px">Cluster Nodes</h2>
@@ -1083,6 +1194,8 @@ const CATEGORY_ORDER = [
   'Downloads',
   'Network & Security',
   'Smart Home',
+  'Productivity & Docs',
+  'Backups & Sync',
   'AI & Automation',
   'System',
   'Uncategorized',
@@ -1149,13 +1262,16 @@ function overviewAppsGridHtml() {
     const cards = grouped.get(cat);
     if (!cards || cards.length === 0) return '';
     return `
-      <div class="app-cat-group">
-        <div class="app-cat-head">
+      <details class="card app-cat-group" open>
+        <summary class="app-cat-head">
           <span class="app-cat-title">${escapeHtml(cat)}</span>
           <span class="app-cat-count">${cards.length}</span>
+          <span class="app-cat-chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="app-cat-body">
+          <div class="apps-grid density-grid">${cards.join('')}</div>
         </div>
-        <div class="apps-grid density-grid">${cards.join('')}</div>
-      </div>`;
+      </details>`;
   }).join('');
 
   if (!groupsHtml) {
@@ -1201,7 +1317,7 @@ function overviewHtml() {
     <div class="page-header cc-header">
       <div>
         <h1 class="page-title">${escapeHtml(state.settings.title || `${state.settings.hostname} Command Center`)}</h1>
-        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} folders · ${escapeHtml(modeSub)}</p>
+        <p class="page-sub">${runningApps} apps running · ${activeVms} VMs active · ${state.shares.length} shared folders · ${escapeHtml(modeSub)}</p>
       </div>
       <div class="header-actions">
         ${disc?.reason === 'permission-denied' ? `<span class="pill warn" title="Mount /var/run/docker.sock readable (:ro) to enable live container discovery">Demo Fallback (docker.sock permission denied)</span>` : ''}
@@ -1216,113 +1332,84 @@ function overviewHtml() {
           <span style="font-size:12px;font-weight:600;color:var(--text-primary);margin-right:4px">Quick Start (${guideDoneCount}/4)</span>
           <button type="button" class="cc-guide-chip done" data-nav="array">✓ Storage Mode</button>
           <button type="button" class="cc-guide-chip ${launcherApps.length >= 6 ? 'done' : ''}" data-nav="apps" data-tab="store">${launcherApps.length >= 6 ? '✓' : '2.'} Starter Pack</button>
-          <button type="button" class="cc-guide-chip ${state.visitedVault ? 'done' : ''}" data-action="browse-share" data-name="documents">${state.visitedVault ? '✓' : '3.'} Folders &amp; Vault</button>
+          <button type="button" class="cc-guide-chip ${state.visitedVault ? 'done' : ''}" data-action="browse-share" data-name="documents">${state.visitedVault ? '✓' : '3.'} File Explorer &amp; Shared Folders</button>
           <button type="button" class="cc-guide-chip ${hasSnap ? 'done' : ''}" data-action="save-snapshot">${hasSnap ? '✓' : '4.'} Recovery Point</button>
         </div>
         <button type="button" class="btn btn-sm" style="height:24px;padding:0 9px;font-size:11px" data-action="dismiss-guide">Dismiss</button>
       </div>` : ''}
 
-    <div class="kpi-grid">
-      <section class="card kpi-card">
-        <div class="kpi-top"><span class="kpi-label">CPU Load</span><span class="pill sky">Live</span></div>
-        <div class="ring-row">
-          <div class="ring-wrap">
-            <svg viewBox="0 0 80 80" aria-hidden="true">
-              <circle class="ring-bg" cx="40" cy="40" r="32"></circle>
-              <circle class="ring-fg" id="kpi-cpu-ring" cx="40" cy="40" r="32" stroke-dasharray="${RING_CIRC.toFixed(1)}" stroke-dashoffset="${(RING_CIRC * (1 - cpuPct / 100)).toFixed(1)}"></circle>
-            </svg>
-            <div id="kpi-cpu-val" class="ring-val">${m ? `${cpuPct}%` : '—'}</div>
+    <div class="overview-top-grid">
+      <section class="card sysres-card">
+        <div class="cc-section-head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h2 class="card-title" style="font-size:13.5px">System Resources</h2>
+            <span class="pill sky">Live</span>
           </div>
-          <div class="ring-meta">
-            <div id="kpi-cpu-load" class="ring-big">${m ? `Load ${m.loadAvg[0].toFixed(2)}` : '—'}</div>
-            <div id="kpi-cpu-sub" class="kpi-sub">${m ? `${m.cpuCores} cores · ${m.cpuTempC}°C` : 'sampling...'}</div>
-          </div>
-        </div>
-        <div id="kpi-core-bars" class="core-bars"></div>
-        <details class="kpi-expand">
-          <summary>CPU Breakdown</summary>
-          <div id="kpi-cpu-breakdown" class="kpi-break-body"><div class="card-meta">Loading containers &amp; processes...</div></div>
-        </details>
-      </section>
-
-      <section class="card kpi-card">
-        <div class="kpi-top"><span class="kpi-label">Memory</span><span class="pill ok">Healthy</span></div>
-        <div class="ring-row">
-          <div class="ring-wrap">
-            <svg viewBox="0 0 80 80" aria-hidden="true">
-              <circle class="ring-bg" cx="40" cy="40" r="32"></circle>
-              <circle class="ring-fg" id="kpi-mem-ring" cx="40" cy="40" r="32" stroke="${ringColor(memPct, '#10B981')}" stroke-dasharray="${RING_CIRC.toFixed(1)}" stroke-dashoffset="${(RING_CIRC * (1 - memPct / 100)).toFixed(1)}"></circle>
-            </svg>
-            <div id="kpi-mem-val" class="ring-val">${m ? `${memPct}%` : '—'}</div>
-          </div>
-          <div class="ring-meta">
-            <div id="kpi-mem-big" class="ring-big">${m ? `${fmtBytes(m.memory.usedBytes)} used` : '—'}</div>
-            <div id="kpi-mem-sub" class="kpi-sub">${m ? `${fmtBytes(m.memory.freeBytes)} free / ${fmtBytes(m.memory.totalBytes)}` : '—'}</div>
-          </div>
-        </div>
-        <details class="kpi-expand">
-          <summary>Memory Breakdown</summary>
-          <div id="kpi-mem-breakdown" class="kpi-break-body"><div class="card-meta">Loading containers &amp; processes...</div></div>
-        </details>
-      </section>
-
-      <section class="card kpi-card">
-        <div class="kpi-top"><span class="kpi-label">Apps &amp; Services</span><span class="pill ${runningApps === launcherApps.length ? 'ok' : 'sky'}">${runningApps === launcherApps.length ? 'All Online' : `${runningApps} Active`}</span></div>
-        <div class="ring-row">
-          <div class="ring-wrap">
-            <svg viewBox="0 0 80 80" aria-hidden="true">
-              <circle class="ring-bg" cx="40" cy="40" r="32"></circle>
-              <circle class="ring-fg" cx="40" cy="40" r="32" stroke="#0EA5E9" stroke-dasharray="${RING_CIRC.toFixed(1)}" stroke-dashoffset="${(RING_CIRC * (1 - appsPct / 100)).toFixed(1)}"></circle>
-            </svg>
-            <div class="ring-val">${appsPct}%</div>
-          </div>
-          <div class="ring-meta">
-            <div class="ring-big">${runningApps}/${launcherApps.length} apps</div>
-            <div class="kpi-sub">${activeVms}/${state.vms.length} VMs · ${onlineSvcs}/${state.services.length} services</div>
-          </div>
-        </div>
-        <details class="kpi-expand">
-          <summary>Workload Summary</summary>
-          <div class="kpi-break-body">
-            <div class="kpi-break-head">Virtual Machines</div>
-            ${state.vms.map((v) => `<div class="kpi-break-row"><span class="kpi-break-name">${escapeHtml(v.name)}</span><span class="kpi-break-val">${escapeHtml(v.status)}</span></div>`).join('') || '<div class="card-meta">None</div>'}
-            <div class="kpi-break-head">Core Services</div>
-            <div class="kpi-break-row"><span class="kpi-break-name">Running daemons</span><span class="kpi-break-val">${onlineSvcs}/${state.services.length}</span></div>
-            ${state.dockerAvailable && state.dockerContainers.length ? `<div class="kpi-break-head">Host Docker</div><div class="kpi-break-row"><span class="kpi-break-name">Live containers</span><span class="kpi-break-val">${state.dockerContainers.filter((c) => c.state === 'running').length}/${state.dockerContainers.length}</span></div>` : ''}
-          </div>
-        </details>
-      </section>
-
-      <section id="kpi-net-area" class="card kpi-card">
-        <div class="kpi-top">
-          <span class="kpi-label">Network</span>
           <span id="kpi-net-ts" class="pill sky">${m?.tailscaleIp ? `TS ${escapeHtml(m.tailscaleIp)}` : `${names.length || 1} iface`}</span>
         </div>
-        <div class="ring-row">
-          <div class="ring-wrap">
-            <svg viewBox="0 0 80 80" aria-hidden="true">
-              <circle class="ring-bg" cx="40" cy="40" r="32"></circle>
-              <circle class="ring-fg" id="kpi-net-ring" cx="40" cy="40" r="32" stroke="#0EA5E9" stroke-dasharray="${RING_CIRC.toFixed(1)}" stroke-dashoffset="${RING_CIRC.toFixed(1)}"></circle>
-            </svg>
-            <div id="kpi-net-ring-val" class="ring-val" style="font-size:9px">${names.length || 1} UP</div>
+
+        <div class="sysres-grid">
+          <div class="sysres-cell">
+            <div class="sysres-cell-head">
+              <span class="sysres-cell-label">CPU Load</span>
+              <span id="kpi-cpu-val" class="sysres-cell-val">${m ? `${cpuPct}%` : '—'}</span>
+            </div>
+            <div class="sysres-bar"><div id="kpi-cpu-bar" class="sysres-bar-fill" style="width:${m ? Math.max(2, cpuPct) : 0}%;background:${cpuPct > 85 ? 'var(--amber)' : 'var(--sky)'}"></div></div>
+            <div class="sysres-cell-sub"><span id="kpi-cpu-load">${m ? `Load ${m.loadAvg[0].toFixed(2)}` : '—'}</span> · <span id="kpi-cpu-sub">${m ? `${m.cpuCores} cores · ${m.cpuTempC}°C` : 'sampling...'}</span></div>
           </div>
-          <div class="ring-meta">
-            <div id="kpi-net-rx" class="ring-big">↓ 0 B/s</div>
-            <div id="kpi-net-tx" class="kpi-sub" style="color:var(--emerald)">↑ 0 B/s</div>
+
+          <div class="sysres-cell">
+            <div class="sysres-cell-head">
+              <span class="sysres-cell-label">Memory</span>
+              <span id="kpi-mem-val" class="sysres-cell-val">${m ? `${memPct}%` : '—'}</span>
+            </div>
+            <div class="sysres-bar"><div id="kpi-mem-bar" class="sysres-bar-fill" style="width:${m ? Math.max(2, memPct) : 0}%;background:${ringColor(memPct, '#10B981')}"></div></div>
+            <div class="sysres-cell-sub"><span id="kpi-mem-big">${m ? `${fmtBytes(m.memory.usedBytes)} used` : '—'}</span> · <span id="kpi-mem-sub">${m ? `${fmtBytes(m.memory.freeBytes)} free / ${fmtBytes(m.memory.totalBytes)}` : '—'}</span></div>
+          </div>
+
+          <div id="kpi-net-area" class="sysres-cell">
+            <div class="sysres-cell-head">
+              <span class="sysres-cell-label">Network</span>
+              <select id="net-iface-select" class="acl-select" style="height:20px;font-size:10px;padding:0 5px" aria-label="Network interface">${names.map((n) => `<option value="${escapeHtml(n)}" ${n === iface ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
+            </div>
+            <div class="sysres-net-rates">
+              <span id="kpi-net-rx" style="color:var(--sky);font-weight:600">↓ 0 B/s</span>
+              <span id="kpi-net-tx" style="color:var(--emerald)">↑ 0 B/s</span>
+            </div>
+            <svg id="kpi-net-spark" width="100%" height="10" viewBox="0 0 220 32" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+
+          <div class="sysres-cell">
+            <div class="sysres-cell-head">
+              <span class="sysres-cell-label">Apps &amp; Workloads</span>
+              <span class="sysres-cell-val">${appsPct}%</span>
+            </div>
+            <div class="sysres-bar"><div class="sysres-bar-fill" style="width:${Math.max(2, appsPct)}%;background:var(--sky)"></div></div>
+            <div class="sysres-cell-sub">${runningApps}/${launcherApps.length} apps · ${activeVms}/${state.vms.length} VMs · ${onlineSvcs}/${state.services.length} svcs</div>
           </div>
         </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <svg id="kpi-net-spark" width="100%" height="20" viewBox="0 0 220 32" preserveAspectRatio="none" aria-hidden="true"></svg>
-          <select id="net-iface-select" class="acl-select" aria-label="Network interface">${names.map((n) => `<option value="${escapeHtml(n)}" ${n === iface ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('')}</select>
-        </div>
+
         <details class="kpi-expand">
-          <summary>Interfaces &amp; Traffic</summary>
-          <div id="kpi-net-breakdown" class="kpi-break-body"><div class="card-meta">Loading interfaces...</div></div>
+          <summary>Resource Breakdown</summary>
+          <div class="kpi-break-body" style="margin-top:8px">
+            <div id="kpi-core-bars" class="core-bars" style="margin-bottom:8px"></div>
+            <div class="sysres-break-cols">
+              <div>
+                <div class="kpi-break-head">CPU</div>
+                <div id="kpi-cpu-breakdown"><div class="card-meta">Loading containers &amp; processes...</div></div>
+              </div>
+              <div>
+                <div class="kpi-break-head">Memory</div>
+                <div id="kpi-mem-breakdown"><div class="card-meta">Loading containers &amp; processes...</div></div>
+              </div>
+            </div>
+            <div id="kpi-net-breakdown" style="margin-top:8px"><div class="card-meta">Loading interfaces...</div></div>
+          </div>
         </details>
       </section>
-    </div>
 
-    ${clusterNodesStripHtml()}
+      ${clusterNodesStripHtml()}
+    </div>
 
     <section>
       <div class="card-head" style="margin-bottom:8px">
@@ -1868,145 +1955,139 @@ function arrayViewHtml() {
 }
 
 function sharesViewHtml() {
+  const safe = state.settings.safeMode !== false;
+  const scope = !safe && state.vaultScope === 'root' ? 'root' : 'vault';
   const segs = state.vaultPath.split('/').filter(Boolean);
   const q = state.vaultSearch.trim().toLowerCase();
   const entries = state.vaultEntries.filter((e) => !q || e.name.toLowerCase().includes(q));
+  const showSharesAtRoot = scope === 'vault' && state.vaultPath === '/' && !state.vaultEditing;
+
+  const sharedCardsHtml = state.shares
+    .filter((sh) => !q || sh.name.toLowerCase().includes(q) || (sh.comment || '').toLowerCase().includes(q))
+    .map((sh) => {
+      const locked = safe && sh.name === 'appdata';
+      return `
+        <div class="folder-card">
+          <div class="folder-card-top">
+            <button type="button" class="folder-card-open" data-action="browse-share" data-name="${escapeHtml(sh.name)}" title="Open /mnt/user/${escapeHtml(sh.name)}">
+              <div class="folder-icon-well">${navIcon('shares', 19)}</div>
+              <div style="min-width:0">
+                <div class="folder-card-title">${escapeHtml(sh.name)}</div>
+                <div class="folder-card-path">/mnt/user/${escapeHtml(sh.name)}</div>
+              </div>
+            </button>
+            <span class="mono" style="font-size:11.5px;font-weight:600;color:var(--text-secondary);flex-shrink:0">${fmtGb(sh.usedGb)}</span>
+          </div>
+          <div class="folder-card-desc">${escapeHtml(sh.comment || 'Network shared folder')}</div>
+          <div class="folder-card-badges">
+            <span class="pill ${sh.security === 'public' ? 'warn' : sh.security === 'private' ? 'sky' : 'ok'}">${escapeHtml(sh.security)}</span>
+            <select class="acl-select" style="font-size:11px;padding:2px 6px" data-share-cache="${escapeHtml(sh.id)}" aria-label="Speed / Cache mode for ${escapeHtml(sh.name)}">${Object.entries(CACHE_LABELS).map(([k, lbl]) => `<option value="${k}" ${sh.cachePolicy === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`).join('')}</select>
+          </div>
+          <div class="folder-card-controls">
+            <div class="folder-proto-toggles">
+              <label class="folder-proto-toggle" title="Windows &amp; Mac (SMB)"><span>SMB</span><label class="switch"><input type="checkbox" data-share-smb="${escapeHtml(sh.id)}" ${sh.smbEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
+              <label class="folder-proto-toggle" title="Linux (NFS)"><span>NFS</span><label class="switch"><input type="checkbox" data-share-nfs="${escapeHtml(sh.id)}" ${sh.nfsEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
+            </div>
+            <div style="display:inline-flex;gap:6px;align-items:center">
+              <button type="button" class="btn btn-sm" data-action="browse-share" data-name="${escapeHtml(sh.name)}">Open</button>
+              ${locked ? `<span class="pill ok" title="Core config share protected by Safe Mode">${navIcon('shield', 11)} Safe</span>` : `<button type="button" class="btn btn-danger btn-sm" data-action="delete-share" data-id="${escapeHtml(sh.id)}" aria-label="Delete ${escapeHtml(sh.name)}">${navIcon('trash', 12)}</button>`}
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+
+  const remoteCardsHtml = (state.remoteShares || [])
+    .filter((r) => !q || r.mountName.toLowerCase().includes(q) || (r.serverPath || '').toLowerCase().includes(q))
+    .map((r) => `
+      <div class="folder-card">
+        <div class="folder-card-top">
+          <button type="button" class="folder-card-open" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">
+            <div class="folder-icon-well remote">${navIcon('link', 18)}</div>
+            <div style="min-width:0">
+              <div class="folder-card-title">${escapeHtml(r.mountName)}</div>
+              <div class="folder-card-path">${escapeHtml(r.mountPath)}</div>
+            </div>
+          </button>
+          <span class="pill sky">${escapeHtml(r.protocol.toUpperCase())}</span>
+        </div>
+        <div class="folder-card-desc mono" style="font-size:11px">${escapeHtml(r.serverPath)}</div>
+        <div class="folder-card-controls">
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="pill">${escapeHtml(r.username || 'guest')}</span>
+            ${r.persistFstab ? '<span class="pill ok">Auto-Mount</span>' : '<span class="card-meta">Session</span>'}
+          </div>
+          <div style="display:inline-flex;gap:6px">
+            <button type="button" class="btn btn-sm" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">Open</button>
+            <button type="button" class="btn btn-danger btn-sm" data-action="unmount-remote-share" data-id="${escapeHtml(r.id)}" data-name="${escapeHtml(r.mountName)}">Unmount</button>
+          </div>
+        </div>
+      </div>`).join('');
 
   return `
     <div class="page-header">
-      <div><h1 class="page-title">Folders &amp; Vault</h1><p class="page-sub">Network shared folders and files stored in ${escapeHtml(state.hostInfo.storageRoot || '/srv/homelab')}.</p></div>
+      <div><h1 class="page-title">File Explorer &amp; Shared Folders</h1><p class="page-sub">Live file browsing in ${escapeHtml(scope === 'root' ? '/ (Host System Root)' : (state.hostInfo.storageRoot || '/srv/homelab'))}, plus SMB/NFS shared folders and remote mounts.</p></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <div class="tabs-bar">
-          <button type="button" class="tab-btn ${state.sharesTab === 'shares' ? 'active' : ''}" data-action="shares-tab" data-tab="shares">Shared Folders (${state.shares.length})</button>
-          <button type="button" class="tab-btn ${state.sharesTab === 'vault' ? 'active' : ''}" data-action="shares-tab" data-tab="vault">File Explorer</button>
-        </div>
-        ${state.sharesTab === 'shares' ? `
-          <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Remote</button>
-          <button type="button" class="btn btn-primary btn-sm" data-action="open-add-share">${navIcon('plus', 13)} New Folder</button>` : ''}
+        <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Remote</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-add-share">${navIcon('plus', 13)} New Shared Folder</button>
       </div>
     </div>
 
-    ${state.sharesTab === 'shares' ? `
-      <section>
-        <div class="folders-grid">
-          ${state.shares.map((sh) => {
-            const locked = state.settings.safeMode !== false && sh.name === 'appdata';
-            return `
-              <div class="folder-card">
-                <div class="folder-card-top">
-                  <button type="button" class="folder-card-open" data-action="browse-share" data-name="${escapeHtml(sh.name)}" title="Open /mnt/user/${escapeHtml(sh.name)} in File Explorer">
-                    <div class="folder-icon-well">${navIcon('shares', 19)}</div>
-                    <div style="min-width:0">
-                      <div class="folder-card-title">${escapeHtml(sh.name)}</div>
-                      <div class="folder-card-path">/mnt/user/${escapeHtml(sh.name)}</div>
-                    </div>
-                  </button>
-                  <span class="mono" style="font-size:11.5px;font-weight:600;color:var(--text-secondary);flex-shrink:0">${fmtGb(sh.usedGb)}</span>
-                </div>
-                <div class="folder-card-desc">${escapeHtml(sh.comment || 'Network shared folder')}</div>
-                <div class="folder-card-badges">
-                  <span class="pill ${sh.security === 'public' ? 'warn' : sh.security === 'private' ? 'sky' : 'ok'}">${escapeHtml(sh.security)}</span>
-                  <select class="acl-select" style="font-size:11px;padding:2px 6px" data-share-cache="${escapeHtml(sh.id)}" aria-label="Speed / Cache mode for ${escapeHtml(sh.name)}">${Object.entries(CACHE_LABELS).map(([k, lbl]) => `<option value="${k}" ${sh.cachePolicy === k ? 'selected' : ''}>${escapeHtml(lbl)}</option>`).join('')}</select>
-                </div>
-                <div class="folder-card-controls">
-                  <div class="folder-proto-toggles">
-                    <label class="folder-proto-toggle" title="Windows &amp; Mac (SMB)"><span>SMB</span><label class="switch"><input type="checkbox" data-share-smb="${escapeHtml(sh.id)}" ${sh.smbEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
-                    <label class="folder-proto-toggle" title="Linux (NFS)"><span>NFS</span><label class="switch"><input type="checkbox" data-share-nfs="${escapeHtml(sh.id)}" ${sh.nfsEnabled ? 'checked' : ''} /><span class="switch-slider"></span></label></label>
-                  </div>
-                  <div style="display:inline-flex;gap:6px;align-items:center">
-                    <button type="button" class="btn btn-sm" data-action="browse-share" data-name="${escapeHtml(sh.name)}">Open</button>
-                    ${locked ? `<span class="pill ok" title="Core config share protected by Safe Mode">${navIcon('shield', 11)} Safe</span>` : `<button type="button" class="btn btn-danger btn-sm" data-action="delete-share" data-id="${escapeHtml(sh.id)}" aria-label="Delete ${escapeHtml(sh.name)}">${navIcon('trash', 12)}</button>`}
-                  </div>
-                </div>
-              </div>`;
-          }).join('')}
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">Remote Network Folders (${(state.remoteShares || []).length})</h2>
-            <span class="card-meta">Connect external SMB or NFS shares to browse right in your Vault (passwords are never saved).</span>
+    <div class="vault-layout">
+      <aside class="vault-side">
+        <div class="hl-nav-section" style="padding-top:4px">File Explorer</div>
+        <button type="button" class="${scope === 'vault' && state.vaultPath === '/' ? 'active' : ''}" data-action="vault-scope" data-scope="vault" data-path="/">/ (Vault Root)</button>
+        <div class="hl-nav-section">Shared Folders</div>
+        ${state.shares.map((sh) => `<button type="button" class="${scope === 'vault' && state.vaultPath === `/${sh.name}` ? 'active' : ''}" data-action="vault-scope" data-scope="vault" data-path="/${escapeHtml(sh.name)}">${navIcon('shares', 14)} ${escapeHtml(sh.name)}</button>`).join('')}
+        <div class="hl-nav-section">Remote Mounts</div>
+        ${(state.remoteShares || []).map((r) => `<button type="button" class="${scope === 'vault' && state.vaultPath === r.vaultPath ? 'active' : ''}" data-action="vault-scope" data-scope="vault" data-path="${escapeHtml(r.vaultPath)}">${navIcon('link', 14)} ${escapeHtml(r.mountName)}</button>`).join('')}
+        <button type="button" style="color:var(--sky-hover);margin-top:4px" data-action="open-mount-share">${navIcon('plus', 14)} Mount Share</button>
+        <div class="hl-nav-section">Host System</div>
+        ${safe
+          ? `<button type="button" disabled style="opacity:0.55;cursor:not-allowed" title="Turn off Beginner Safe Mode in Settings to enable sudo root (/) read/write access">${navIcon('shield', 14)} / Root (Safe Mode ON)</button>`
+          : `<button type="button" class="${scope === 'root' ? 'active' : ''}" style="color:var(--amber)" data-action="vault-scope" data-scope="root" data-path="/">${navIcon('terminal', 14)} / System Root (sudo)</button>`}
+      </aside>
+      <div class="vault-main">
+        <div class="vault-toolbar">
+          <div class="breadcrumbs">
+            <button type="button" class="crumb-btn" data-action="vault-cd" data-path="/">${scope === 'root' ? 'root (/)' : 'vault'}</button>
+            ${segs.map((seg, i) => `<span style="color:var(--text-muted)">/</span><button type="button" class="crumb-btn" data-action="vault-cd" data-path="/${escapeHtml(segs.slice(0, i + 1).join('/'))}">${escapeHtml(seg)}</button>`).join('')}
           </div>
-          <button type="button" class="btn btn-sm" data-action="open-mount-share">${navIcon('link', 13)} Mount Remote</button>
-        </div>
-        ${(state.remoteShares || []).length === 0 ? `
-          <div class="empty-box" style="padding:18px">No remote folders mounted yet. Click <strong>Mount Remote</strong> to connect an SMB (<span class="mono">//192.168.1.10/media</span>) or NFS export.</div>`
-        : `
-          <div class="folders-grid">
-            ${(state.remoteShares || []).map((r) => `
-              <div class="folder-card">
-                <div class="folder-card-top">
-                  <button type="button" class="folder-card-open" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">
-                    <div class="folder-icon-well remote">${navIcon('link', 18)}</div>
-                    <div style="min-width:0">
-                      <div class="folder-card-title">${escapeHtml(r.mountName)}</div>
-                      <div class="folder-card-path">${escapeHtml(r.mountPath)}</div>
-                    </div>
-                  </button>
-                  <span class="pill sky">${escapeHtml(r.protocol.toUpperCase())}</span>
-                </div>
-                <div class="folder-card-desc mono" style="font-size:11px">${escapeHtml(r.serverPath)}</div>
-                <div class="folder-card-controls">
-                  <div style="display:flex;gap:6px;align-items:center">
-                    <span class="pill">${escapeHtml(r.username || 'guest')}</span>
-                    ${r.persistFstab ? '<span class="pill ok">Auto-Mount</span>' : '<span class="card-meta">Session</span>'}
-                  </div>
-                  <div style="display:inline-flex;gap:6px">
-                    <button type="button" class="btn btn-sm" data-action="browse-vault-path" data-path="${escapeHtml(r.vaultPath)}">Open</button>
-                    <button type="button" class="btn btn-danger btn-sm" data-action="unmount-remote-share" data-id="${escapeHtml(r.id)}" data-name="${escapeHtml(r.mountName)}">Unmount</button>
-                  </div>
-                </div>
-              </div>`).join('')}
-          </div>`}
-      </section>`
-    : `
-      <div class="vault-layout">
-        <aside class="vault-side">
-          <div class="hl-nav-section" style="padding-top:4px">Vault Root</div>
-          <button type="button" class="${state.vaultPath === '/' ? 'active' : ''}" data-action="vault-cd" data-path="/">/ (All Folders)</button>
-          <div class="hl-nav-section">Shared Folders</div>
-          ${state.shares.map((sh) => `<button type="button" class="${state.vaultPath === `/${sh.name}` ? 'active' : ''}" data-action="vault-cd" data-path="/${escapeHtml(sh.name)}">${navIcon('shares', 14)} ${escapeHtml(sh.name)}</button>`).join('')}
-          <div class="hl-nav-section">Remote Mounts</div>
-          ${(state.remoteShares || []).map((r) => `<button type="button" class="${state.vaultPath === r.vaultPath ? 'active' : ''}" data-action="vault-cd" data-path="${escapeHtml(r.vaultPath)}">${navIcon('link', 14)} ${escapeHtml(r.mountName)}</button>`).join('')}
-          <button type="button" style="color:var(--sky-hover);margin-top:4px" data-action="open-mount-share">${navIcon('plus', 14)} Mount Share</button>
-        </aside>
-        <div class="vault-main">
-          <div class="vault-toolbar">
-            <div class="breadcrumbs">
-              <button type="button" class="crumb-btn" data-action="vault-cd" data-path="/">vault</button>
-              ${segs.map((seg, i) => `<span style="color:var(--text-muted)">/</span><button type="button" class="crumb-btn" data-action="vault-cd" data-path="/${escapeHtml(segs.slice(0, i + 1).join('/'))}">${escapeHtml(seg)}</button>`).join('')}
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <input id="vault-search" type="search" class="form-input" style="width:130px;padding:5px 8px;height:30px;font-size:12px" placeholder="Filter..." value="${escapeHtml(state.vaultSearch)}" />
+            <button type="button" class="btn btn-sm" data-action="vault-mkdir">+ Folder</button>
+            <button type="button" class="btn btn-sm" data-action="vault-touch">+ File</button>
+            <button type="button" class="btn btn-primary btn-sm" data-action="vault-upload-trigger">${navIcon('upload', 13)} Upload</button>
+            <input id="vault-upload-input" type="file" style="display:none" />
+            <div class="tabs-bar">
+              <button type="button" class="tab-btn ${state.vaultView === 'grid' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="grid">Grid</button>
+              <button type="button" class="tab-btn ${state.vaultView === 'list' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="list">List</button>
             </div>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-              <input id="vault-search" type="search" class="form-input" style="width:130px;padding:5px 8px;height:30px;font-size:12px" placeholder="Filter..." value="${escapeHtml(state.vaultSearch)}" />
-              <button type="button" class="btn btn-sm" data-action="vault-mkdir">+ Folder</button>
-              <button type="button" class="btn btn-sm" data-action="vault-touch">+ File</button>
-              <button type="button" class="btn btn-primary btn-sm" data-action="vault-upload-trigger">${navIcon('upload', 13)} Upload</button>
-              <input id="vault-upload-input" type="file" style="display:none" />
-              <div class="tabs-bar">
-                <button type="button" class="tab-btn ${state.vaultView === 'grid' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="grid">Grid</button>
-                <button type="button" class="tab-btn ${state.vaultView === 'list' ? 'active' : ''}" style="padding:4px 9px;font-size:11.5px" data-action="vault-view" data-mode="list">List</button>
+          </div>
+        </div>
+        ${scope === 'root' ? `
+          <div class="helper-banner" style="margin:10px 12px 0;border-color:rgba(245,158,11,0.35);background:rgba(245,158,11,0.08)">
+            ${navIcon('shield', 15)}
+            <div><strong>System Root (/) — Read/Write Enabled (Safe Mode OFF):</strong> Uses host permissions with <span class="mono">sudo -n</span> fallback. Edits or deletions here affect your Ubuntu OS directly.</div>
+          </div>` : ''}
+        <div class="vault-body">
+          ${state.vaultEditing ? `
+            <div style="display:flex;flex-direction:column;gap:12px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+                <div><strong class="mono">${escapeHtml(state.vaultEditing.path)}</strong><div class="card-meta">${fmtBytes(state.vaultEditing.sizeBytes)}</div></div>
+                <div style="display:flex;gap:8px">
+                  <a class="btn btn-sm" href="/api/files/download?path=${encodeURIComponent(state.vaultEditing.path)}&scope=${encodeURIComponent(scope)}">${navIcon('download', 13)} Download</a>
+                  <button type="button" class="btn btn-sm" data-action="vault-close-editor">Back</button>
+                  ${!state.vaultEditing.isImage ? `<button type="button" class="btn btn-primary btn-sm" data-action="vault-save-editor">Save</button>` : ''}
+                </div>
               </div>
-            </div>
-          </div>
-          <div class="vault-body">
-            ${state.vaultEditing ? `
-              <div style="display:flex;flex-direction:column;gap:12px">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
-                  <div><strong class="mono">${escapeHtml(state.vaultEditing.path)}</strong><div class="card-meta">${fmtBytes(state.vaultEditing.sizeBytes)}</div></div>
-                  <div style="display:flex;gap:8px">
-                    <a class="btn btn-sm" href="/api/files/download?path=${encodeURIComponent(state.vaultEditing.path)}">${navIcon('download', 13)} Download</a>
-                    <button type="button" class="btn btn-sm" data-action="vault-close-editor">Back</button>
-                    ${!state.vaultEditing.isImage ? `<button type="button" class="btn btn-primary btn-sm" data-action="vault-save-editor">Save</button>` : ''}
-                  </div>
-                </div>
-                ${state.vaultEditing.isImage
-                  ? `<img src="${escapeHtml(state.vaultEditing.content)}" alt="${escapeHtml(state.vaultEditing.name)}" style="max-width:100%;max-height:420px;border-radius:10px;margin:auto" />`
-                  : `<textarea id="vault-editor-ta" class="form-textarea" style="min-height:360px">${escapeHtml(state.vaultEditing.content)}</textarea>`}
-              </div>`
+              ${state.vaultEditing.isImage
+                ? `<img src="${escapeHtml(state.vaultEditing.content)}" alt="${escapeHtml(state.vaultEditing.name)}" style="max-width:100%;max-height:420px;border-radius:10px;margin:auto" />`
+                : `<textarea id="vault-editor-ta" class="form-textarea" style="min-height:360px">${escapeHtml(state.vaultEditing.content)}</textarea>`}
+            </div>`
+          : entries.length === 0 && !showSharesAtRoot
+            ? '<div class="empty-box">Empty folder. Upload a file or create a new folder above.</div>'
             : entries.length === 0
-              ? '<div class="empty-box">Empty folder. Upload a file or create a new folder above.</div>'
+              ? ''
               : state.vaultView === 'grid'
                 ? `<div class="files-grid">${entries.map((e) => `
                   <div class="file-tile">
@@ -2016,7 +2097,7 @@ function sharesViewHtml() {
                     </button>
                     <span class="mono" style="font-size:10.5px;color:var(--text-muted)">${e.kind === 'folder' ? 'Folder' : fmtBytes(e.sizeBytes)}</span>
                     <div class="file-tile-actions">
-                      ${e.kind === 'file' ? `<a class="btn btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" href="/api/files/download?path=${encodeURIComponent(e.path)}" title="Download">${navIcon('download', 11)}</a>` : ''}
+                      ${e.kind === 'file' ? `<a class="btn btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" href="/api/files/download?path=${encodeURIComponent(e.path)}&scope=${encodeURIComponent(scope)}" title="Download">${navIcon('download', 11)}</a>` : ''}
                       <button type="button" class="btn btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" data-action="vault-rename" data-path="${escapeHtml(e.path)}" data-name="${escapeHtml(e.name)}" title="Rename">Rename</button>
                       <button type="button" class="btn btn-danger btn-sm" style="height:22px;padding:0 6px;font-size:10.5px" data-action="vault-delete" data-path="${escapeHtml(e.path)}" title="Delete">${navIcon('trash', 11)}</button>
                     </div>
@@ -2028,15 +2109,31 @@ function sharesViewHtml() {
                       <td class="mono" style="color:var(--text-muted)">${e.kind === 'folder' ? '—' : fmtBytes(e.sizeBytes)}</td>
                       <td class="mono" style="font-size:11.5px;color:var(--text-muted)">${fmtTime(e.modifiedAt)}</td>
                       <td style="text-align:right"><div style="display:inline-flex;gap:6px">
-                        ${e.kind === 'file' ? `<a class="btn btn-sm" href="/api/files/download?path=${encodeURIComponent(e.path)}">Save</a>` : ''}
+                        ${e.kind === 'file' ? `<a class="btn btn-sm" href="/api/files/download?path=${encodeURIComponent(e.path)}&scope=${encodeURIComponent(scope)}">Save</a>` : ''}
                         <button type="button" class="btn btn-sm" data-action="vault-rename" data-path="${escapeHtml(e.path)}" data-name="${escapeHtml(e.name)}">Rename</button>
                         <button type="button" class="btn btn-danger btn-sm" data-action="vault-delete" data-path="${escapeHtml(e.path)}">Delete</button>
                       </div></td>
                     </tr>`).join('')}
                   </tbody></table></div>`}
-          </div>
+          ${showSharesAtRoot ? `
+            <div style="display:flex;flex-direction:column;gap:14px;margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">
+              <div>
+                <div class="cc-section-head" style="margin-bottom:8px">
+                  <h2 class="card-title" style="font-size:13px">Shared Folders (${state.shares.length})</h2>
+                </div>
+                <div class="folders-grid">${sharedCardsHtml || '<div class="empty-box" style="padding:14px">No matching shared folders.</div>'}</div>
+              </div>
+              ${(state.remoteShares || []).length > 0 ? `
+                <div>
+                  <div class="cc-section-head" style="margin-bottom:8px">
+                    <h2 class="card-title" style="font-size:13px">Remote Network Folders (${state.remoteShares.length})</h2>
+                  </div>
+                  <div class="folders-grid">${remoteCardsHtml}</div>
+                </div>` : ''}
+            </div>` : ''}
         </div>
-      </div>`}
+      </div>
+    </div>
   `;
 }
 
@@ -2215,22 +2312,201 @@ function settingsViewHtml() {
   const s = state.settings;
   const cmd = installCommand();
   const safe = s.safeMode !== false;
+  const tab = state.settingsTab || 'general';
 
-  return `
-    <div class="page-header">
-      <div><h1 class="page-title">Settings &amp; Safety</h1><p class="page-sub">Recovery checkpoints, Safe Mode guardrails, Linux installer, and local admin security.</p></div>
-    </div>
-
+  const generalHtml = `
     <section class="card" style="border-color:rgba(16,185,129,0.28)">
       <div class="card-head">
         <div><h2 class="card-title">Beginner Safe Mode</h2><span class="card-meta">Recommended for everyday use — prevents accidental drive, share, or service removal.</span></div>
         <label class="switch"><input type="checkbox" id="s-safe-mode" ${safe ? 'checked' : ''} /><span class="switch-slider"></span></label>
       </div>
       <div style="font-size:12.5px;color:var(--text-secondary);line-height:1.55">
-        When ON: protects your Parity drive, minimum RAID 1 Mirror drives, custom merged pool members, and <span class="mono">appdata</span> share, locks core services (<span class="mono">SSH, SMART, Docker</span>), saves automatic recovery points before removals or mode switches, asks you to confirm stopping the primary pool, and checks app port conflicts automatically.
+        When ON: protects your Parity drive, minimum RAID 1 Mirror drives, custom merged pool members, and <span class="mono">appdata</span> share, locks core services (<span class="mono">SSH, SMART, Docker</span>), saves automatic recovery points before removals or mode switches, and blocks risky Docker host-takeover settings.
       </div>
     </section>
 
+    <section class="card">
+      <div class="card-head"><h2 class="card-title">HomeLab Badge &amp; Profile Avatar</h2><span class="card-meta">Customize your sidebar emblem and topbar profile avatar.</span></div>
+      ${(() => {
+        const badgeCats = ['All', ...new Set(BRAND_BADGES.map((b) => b.category))];
+        const curBadgeCat = badgeCats.includes(state.badgeCat) ? state.badgeCat : 'All';
+        const shownBadges = curBadgeCat === 'All' ? BRAND_BADGES : BRAND_BADGES.filter((b) => b.category === curBadgeCat);
+        const avCats = ['All', ...new Set(AVATARS.map((a) => a.category))];
+        const curAvCat = avCats.includes(state.avatarCat) ? state.avatarCat : 'All';
+        const shownAvatars = curAvCat === 'All' ? AVATARS : AVATARS.filter((a) => a.category === curAvCat);
+        const curBadgeId = s.brandBadge || 'dragon';
+        const curAvatarId = s.avatar || 'cyber-owl';
+        return `
+          <div style="margin-bottom:14px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <span class="form-label" style="margin:0">HomeLab Badge</span>
+              <div class="tabs-bar">${badgeCats.map((c) => `<button type="button" class="tab-btn ${curBadgeCat === c ? 'active' : ''}" style="padding:3px 8px;font-size:11px" data-action="badge-cat" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>
+            </div>
+            <div class="identity-grid">
+              ${shownBadges.map((b) => `
+                <button type="button" class="identity-card ${curBadgeId === b.id ? 'active' : ''}" data-action="set-brand-badge" data-id="${escapeHtml(b.id)}">
+                  ${homelabLogoSvg(34, b.id)}
+                  <span>${escapeHtml(b.name)}</span>
+                  <span class="identity-cat">${escapeHtml(b.category)}</span>
+                </button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <span class="form-label" style="margin:0">Profile Avatar</span>
+                <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px" data-action="upload-custom-avatar">${navIcon('upload', 11)} Upload</button>
+                <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px" data-action="add-avatar-url">${navIcon('link', 11)} Add URL</button>
+                <input id="custom-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" />
+              </div>
+              ${(() => {
+                const customAvs = Array.isArray(s.customAvatars) ? s.customAvatars : [];
+                const allAvs = [...AVATARS, ...customAvs];
+                const cats = ['All', ...new Set(allAvs.map((a) => a.category))];
+                const cur = cats.includes(state.avatarCat) ? state.avatarCat : 'All';
+                return `<div class="tabs-bar">${cats.map((c) => `<button type="button" class="tab-btn ${cur === c ? 'active' : ''}" style="padding:3px 8px;font-size:11px" data-action="avatar-cat" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;
+              })()}
+            </div>
+            <div class="identity-grid">
+              ${(() => {
+                const customAvs = Array.isArray(s.customAvatars) ? s.customAvatars : [];
+                const allAvs = [...AVATARS, ...customAvs];
+                const cur = state.avatarCat && state.avatarCat !== 'All' ? allAvs.filter((a) => a.category === state.avatarCat) : allAvs;
+                return cur.map((av) => `
+                  <div class="identity-card ${curAvatarId === av.id ? 'active' : ''}" style="position:relative">
+                    ${av.category === 'Custom' ? `<button type="button" class="icon-btn-flat" style="position:absolute;top:4px;right:4px;padding:2px;color:var(--text-muted)" data-action="delete-custom-asset" data-kind="avatar" data-id="${escapeHtml(av.id)}" title="Remove custom avatar">×</button>` : ''}
+                    <button type="button" style="background:transparent;border:none;color:inherit;display:flex;flex-direction:column;align-items:center;gap:6px;width:100%" data-action="set-avatar" data-id="${escapeHtml(av.id)}">
+                      ${avatarHtml(av.id, 38, customAvs)}
+                      <span>${escapeHtml(av.name)}</span>
+                      <span class="identity-cat">${escapeHtml(av.category)}</span>
+                    </button>
+                  </div>`).join('');
+              })()}
+            </div>
+          </div>`;
+      })()}
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <h2 class="card-title">Backgrounds &amp; Preferences</h2>
+          <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px" data-action="upload-custom-backdrop">${navIcon('upload', 11)} Upload</button>
+          <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px" data-action="add-backdrop-url">${navIcon('link', 11)} Add URL</button>
+          <input id="custom-backdrop-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" />
+        </div>
+        ${(() => {
+          const allWps = [...BACKDROPS, ...(Array.isArray(s.customBackdrops) ? s.customBackdrops : [])];
+          const wpCats = ['All', ...new Set(allWps.map((b) => b.category))];
+          const curWpCat = wpCats.includes(state.backdropCat) ? state.backdropCat : 'All';
+          return `<div class="tabs-bar">${wpCats.map((c) => `<button type="button" class="tab-btn ${curWpCat === c ? 'active' : ''}" style="padding:3px 8px;font-size:11px" data-action="backdrop-cat" data-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}</div>`;
+        })()}
+      </div>
+      <div class="wallpaper-grid" style="margin-bottom:14px">
+        ${[...BACKDROPS, ...(Array.isArray(s.customBackdrops) ? s.customBackdrops : [])]
+          .filter((wp) => (state.backdropCat || 'All') === 'All' || wp.category === state.backdropCat)
+          .map((wp) => `
+          <div class="wp-card ${s.backdrop === wp.id ? 'active' : ''}" style="position:relative">
+            ${wp.category === 'Custom' ? `<button type="button" class="icon-btn-flat" style="position:absolute;top:4px;right:4px;z-index:2;padding:2px 5px;background:rgba(0,0,0,0.65);border-radius:999px;color:#fff" data-action="delete-custom-asset" data-kind="backdrop" data-id="${escapeHtml(wp.id)}" title="Remove custom background">×</button>` : ''}
+            <button type="button" style="background:transparent;border:none;color:inherit;width:100%;padding:0;text-align:left" data-action="set-backdrop" data-id="${escapeHtml(wp.id)}">
+              <div class="wp-preview" style="${wp.url ? `background-image:url('${escapeHtml(wp.url)}')` : wp.gradient ? `background:${wp.gradient}` : 'background:linear-gradient(135deg,#080B10,#151C26)'}"></div>
+              <div class="wp-name">${escapeHtml(wp.name)}</div>
+            </button>
+          </div>`).join('')}
+      </div>
+      <div class="form-grid">
+        <div class="form-field"><label class="form-label" for="s-hostname">Hostname</label><div style="display:flex;gap:8px"><input id="s-hostname" class="form-input" value="${escapeHtml(s.hostname)}" /><button type="button" class="btn btn-sm" data-action="save-hostname">Save</button></div></div>
+        <div class="form-field"><label class="form-label" for="s-opacity">Backdrop Visibility (<span id="s-opacity-pct">${Math.round((s.backdropOpacity ?? 0.90) * 100)}</span>%)</label><input id="s-opacity" type="range" min="0.05" max="1.00" step="0.05" value="${s.backdropOpacity ?? 0.90}" /></div>
+        <div class="form-field"><label class="form-label" for="s-clock">Clock Format</label><select id="s-clock" class="form-select"><option value="24h" ${s.clockFormat === '24h' ? 'selected' : ''}>24-hour</option><option value="12h" ${s.clockFormat === '12h' ? 'selected' : ''}>12-hour</option></select></div>
+        <div class="form-field"><label class="form-label" for="s-search">Web Search Engine</label><select id="s-search" class="form-select">${['google', 'duckduckgo', 'brave', 'bing'].map((e) => `<option value="${e}" ${s.searchEngine === e ? 'selected' : ''}>${e[0].toUpperCase() + e.slice(1)}</option>`).join('')}</select></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2 class="card-title">Account &amp; Password Security</h2></div>
+      ${state.auth.authRequired
+        ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+            <span>Signed in as <strong>${escapeHtml(state.auth.username || 'admin')}</strong> (local server account)</span>
+            <button type="button" class="btn btn-sm" data-action="auth-logout">Lock / Sign Out</button>
+          </div>
+          <form id="change-pw-form" class="form-grid">
+            <div class="form-field"><label class="form-label" for="cp-old">Current Password</label><input id="cp-old" type="password" class="form-input" required /></div>
+            <div class="form-field"><label class="form-label" for="cp-new">New Password (8+ chars)</label><input id="cp-new" type="password" class="form-input" minlength="8" required /></div>
+            <div class="form-field full"><button type="submit" class="btn btn-primary btn-sm" style="width:fit-content">Update Password</button></div>
+          </form>`
+        : `
+          <div class="helper-banner" style="margin:0">
+            ${navIcon('shield', 16)}
+            <div><strong>Open Preview Mode:</strong> No login is required on this hosted preview. When you install HomeLab on your own Linux server using the <span class="mono">curl</span> command, it automatically enables a <strong>first-run local admin username &amp; password screen</strong>.</div>
+          </div>`}
+    </section>`;
+
+  const updatesHtml = (() => {
+    const upd = state.updates;
+    const curVer = upd?.currentVersion || state.hostInfo.version || '1.5.2';
+    const latestVer = upd?.latestVersion || curVer;
+    const origin = state.hostInfo.installOrigin || window.location.origin;
+    const cmdLocal = upd?.updateCommand || 'sudo homelab-update';
+    const cmdCurl = upd?.curlUpdateCommand || `curl -fsSL ${origin}/update.sh | sudo bash`;
+    const cmdAuto = upd?.autoUpdateCommand || 'sudo homelab-update --enable-auto';
+    const cmdRollback = upd?.rollbackCommand || 'sudo homelab-update --rollback';
+    const statusPill = upd?.offline
+      ? `<span class="pill warn">Offline</span>`
+      : upd?.updateAvailable
+        ? `<span class="pill sky">Update v${escapeHtml(latestVer)} Available</span>`
+        : `<span class="pill ok">Up to Date</span>`;
+    const cmdRow = (label, value) => `
+      <div class="form-field">
+        <span class="form-label">${label}</span>
+        <div class="code-box"><code>${escapeHtml(value)}</code><button type="button" class="btn btn-sm" data-action="copy-cmd" data-cmd="${escapeHtml(value)}">${navIcon('copy', 13)} Copy</button></div>
+      </div>`;
+    return `
+      <section class="card" style="border-color:${upd?.updateAvailable ? 'rgba(14,165,233,0.45)' : 'var(--border)'}">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Software Updates <span class="mono" style="font-weight:500;font-size:12px;color:var(--text-muted);margin-left:6px">v${escapeHtml(curVer)}</span></h2>
+            <span class="card-meta">SHA-256 verified updates with atomic swap &amp; automatic rollback on failed health checks.</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${statusPill}
+            <button type="button" class="btn btn-primary btn-sm" data-action="check-updates" ${state.checkingUpdates ? 'disabled' : ''}>${navIcon('refresh', 13)} ${state.checkingUpdates ? 'Checking...' : 'Check for Updates'}</button>
+          </div>
+        </div>
+        ${upd?.releaseNotes || upd?.sha256 ? `
+          <div class="spec-box" style="margin-bottom:14px">
+            ${upd?.releaseNotes ? `<div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5">${escapeHtml(upd.releaseNotes)}</div>` : ''}
+            ${upd?.sha256 ? `<div class="mono card-meta" style="margin-top:6px">SHA-256: ${escapeHtml(String(upd.sha256).slice(0, 16))}…${upd?.publishedAt ? ` · ${fmtTime(upd.publishedAt)}` : ''}</div>` : ''}
+          </div>` : ''}
+        ${cmdRow('Update Installed Linux Server', cmdLocal)}
+        <details class="advanced-details" style="margin-top:12px">
+          <summary>Advanced CLI Update Options (curl, auto-update, rollback)</summary>
+          <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+            ${cmdRow('One-Line Remote Update (curl)', cmdCurl)}
+            ${cmdRow('Enable Automatic Daily Updates (04:00)', cmdAuto)}
+            ${cmdRow('Roll Back to Previous Version', cmdRollback)}
+          </div>
+        </details>
+      </section>
+
+      <section class="card" style="border-color:rgba(14,165,233,0.3)">
+        <div class="card-head">
+          <div><h2 class="card-title">One-Line Linux Installer</h2><span class="card-meta">Standalone systemd service with local admin login enabled automatically.</span></div>
+          <a class="btn btn-sm" href="/releases/homelab.tar.gz">${navIcon('download', 13)} Download Tarball</a>
+        </div>
+        <div class="code-box"><code id="install-cmd-text">${escapeHtml(cmd)}</code><button type="button" class="btn btn-primary btn-sm" data-action="copy-install-cmd">${navIcon('copy', 13)} Copy</button></div>
+        <details class="advanced-details" style="margin-top:12px">
+          <summary>Docker Compose (Read-Only <code>:ro</code> Auto-Discovery)</summary>
+          <p style="margin:6px 0 8px;font-size:12px;color:var(--text-secondary)">Mount <code>/var/run/docker.sock:ro</code> so HomeLab discovers running containers without write access to Docker.</p>
+          <div style="position:relative">
+            <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border);font-size:11.5px;line-height:1.5;overflow-x:auto">${escapeHtml(COMPOSE_RO_SNIPPET)}</pre>
+            <button type="button" class="btn btn-sm" style="margin-top:8px" data-action="copy-compose-snippet">${navIcon('copy', 12)} Copy Compose YAML</button>
+          </div>
+        </details>
+      </section>`;
+  })();
+
+  const advancedHtml = `
     <section class="card">
       <div class="card-head">
         <div><h2 class="card-title">Recovery Points (Undo Changes)</h2><span class="card-meta">Restore your layout, apps, drives, and shares anytime in one click.</span></div>
@@ -2251,91 +2527,10 @@ function settingsViewHtml() {
     </section>
 
     <section class="card">
-      <div class="card-head"><h2 class="card-title">Account &amp; Password Security</h2></div>
-      ${state.auth.authRequired
-        ? `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
-            <span>Signed in as <strong>${escapeHtml(state.auth.username || 'admin')}</strong> (local server account)</span>
-            <button type="button" class="btn btn-sm" data-action="auth-logout">Lock / Sign Out</button>
-          </div>
-          <form id="change-pw-form" class="form-grid">
-            <div class="form-field"><label class="form-label" for="cp-old">Current Password</label><input id="cp-old" type="password" class="form-input" required /></div>
-            <div class="form-field"><label class="form-label" for="cp-new">New Password (8+ chars)</label><input id="cp-new" type="password" class="form-input" minlength="8" required /></div>
-            <div class="form-field full"><button type="submit" class="btn btn-primary btn-sm" style="width:fit-content">Update Password</button></div>
-          </form>`
-        : `
-          <div class="helper-banner" style="margin:0">
-            ${navIcon('shield', 16)}
-            <div><strong>Open Preview Mode:</strong> No login is required on this hosted preview. When you install HomeLab on your own Linux server using the <span class="mono">curl</span> command below, it automatically enables a <strong>first-run local admin username &amp; password screen</strong>.</div>
-          </div>`}
-    </section>
-
-    ${(() => {
-      const upd = state.updates;
-      const curVer = upd?.currentVersion || state.hostInfo.version || '1.1.0';
-      const latestVer = upd?.latestVersion || curVer;
-      const origin = state.hostInfo.installOrigin || window.location.origin;
-      const cmdLocal = upd?.updateCommand || 'sudo homelab-update';
-      const cmdCurl = upd?.curlUpdateCommand || `curl -fsSL ${origin}/update.sh | sudo bash`;
-      const cmdAuto = upd?.autoUpdateCommand || 'sudo homelab-update --enable-auto';
-      const cmdRollback = upd?.rollbackCommand || 'sudo homelab-update --rollback';
-      const statusPill = upd?.offline
-        ? `<span class="pill warn">Offline</span>`
-        : upd?.updateAvailable
-          ? `<span class="pill sky">Update v${escapeHtml(latestVer)} Available</span>`
-          : `<span class="pill ok">Up to Date</span>`;
-      const cmdRow = (label, value) => `
-        <div class="form-field">
-          <span class="form-label">${label}</span>
-          <div class="code-box"><code>${escapeHtml(value)}</code><button type="button" class="btn btn-sm" data-action="copy-cmd" data-cmd="${escapeHtml(value)}">${navIcon('copy', 13)} Copy</button></div>
-        </div>`;
-      return `
-    <section class="card" style="border-color:${upd?.updateAvailable ? 'rgba(14,165,233,0.45)' : 'var(--border)'}">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Software Updates <span class="mono" style="font-weight:500;font-size:12px;color:var(--text-muted);margin-left:6px">v${escapeHtml(curVer)}</span></h2>
-          <span class="card-meta">SHA-256 verified updates with atomic swap &amp; automatic rollback on failed health checks.</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          ${statusPill}
-          <button type="button" class="btn btn-primary btn-sm" data-action="check-updates" ${state.checkingUpdates ? 'disabled' : ''}>${navIcon('refresh', 13)} ${state.checkingUpdates ? 'Checking...' : 'Check for Updates'}</button>
-        </div>
-      </div>
-      ${upd?.releaseNotes || upd?.sha256 ? `
-        <div class="spec-box" style="margin-bottom:14px">
-          ${upd?.releaseNotes ? `<div style="font-size:12.5px;color:var(--text-secondary);line-height:1.5">${escapeHtml(upd.releaseNotes)}</div>` : ''}
-          ${upd?.sha256 ? `<div class="mono card-meta" style="margin-top:6px">SHA-256: ${escapeHtml(String(upd.sha256).slice(0, 16))}…${upd?.publishedAt ? ` · ${fmtTime(upd.publishedAt)}` : ''}</div>` : ''}
-        </div>` : ''}
-      <div style="display:flex;flex-direction:column;gap:10px">
-        ${cmdRow('Update Installed Linux Server', cmdLocal)}
-        ${cmdRow('One-Line Remote Update (curl)', cmdCurl)}
-        ${cmdRow('Enable Automatic Daily Updates (04:00)', cmdAuto)}
-        ${cmdRow('Roll Back to Previous Version', cmdRollback)}
-      </div>
-    </section>`;
-    })()}
-
-    <section class="card" style="border-color:rgba(14,165,233,0.3)">
-      <div class="card-head">
-        <div><h2 class="card-title">One-Line Linux Installer</h2><span class="card-meta">Standalone systemd service with local admin login enabled automatically.</span></div>
-        <a class="btn btn-sm" href="/releases/homelab.tar.gz">${navIcon('download', 13)} Download Tarball</a>
-      </div>
-      <div class="code-box"><code id="install-cmd-text">${escapeHtml(cmd)}</code><button type="button" class="btn btn-primary btn-sm" data-action="copy-install-cmd">${navIcon('copy', 13)} Copy</button></div>
-      <details class="advanced-details" style="margin-top:12px">
-        <summary>Docker Compose (Read-Only <code>:ro</code> Auto-Discovery)</summary>
-        <p style="margin:6px 0 8px;font-size:12px;color:var(--text-secondary)">Mount <code>/var/run/docker.sock:ro</code> so HomeLab discovers running containers without write access to Docker.</p>
-        <div style="position:relative">
-          <pre class="mono" style="margin:0;padding:12px;border-radius:10px;background:var(--bg-inset);border:1px solid var(--border);font-size:11.5px;line-height:1.5;overflow-x:auto">${escapeHtml(COMPOSE_RO_SNIPPET)}</pre>
-          <button type="button" class="btn btn-sm" style="margin-top:8px" data-action="copy-compose-snippet">${navIcon('copy', 12)} Copy Compose YAML</button>
-        </div>
-      </details>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">Cluster Nodes &amp; Dashboard Config (${(state.nodes || []).length})</h2>
-          <span class="card-meta">Configure command center title, node strip visibility, health probes, and declarative <code>dashboard.config.json</code>.</span>
+          <h2 class="card-title">Cluster Nodes &amp; Display (${(state.nodes || []).length})</h2>
+          <span class="card-meta">Configure command center title, node strip visibility, and multi-node health probes.</span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${(state.nodes || []).some((n) => Boolean(n.healthUrl)) ? `<button type="button" class="btn btn-sm" data-action="probe-nodes">${navIcon('refresh', 12)} Check Health</button>` : ''}
@@ -2392,6 +2587,17 @@ function settingsViewHtml() {
             </tr>`;
         }).join('')}</tbody>
       </table></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">Backup &amp; Declarative Config</h2><span class="card-meta">Export full server backups or edit portable JSON configuration.</span></div>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-primary btn-sm" href="/api/backup/export">${navIcon('download', 13)} Export JSON Backup</a>
+        <button type="button" class="btn btn-sm" data-action="import-backup-trigger">${navIcon('upload', 13)} Restore from JSON</button>
+        <input id="import-backup-input" type="file" accept=".json,application/json" style="display:none" />
+      </div>
       <details class="advanced-details" style="margin-top:14px">
         <summary>Dashboard JSON Config (<code>dashboard.config.json</code>)</summary>
         <p style="margin:6px 0 8px;font-size:12px;color:var(--text-secondary)">Portable declarative config for title, category order, <code>hiddenContainers</code>, nodes, and app overrides.</p>
@@ -2402,29 +2608,18 @@ function settingsViewHtml() {
           <a class="btn btn-sm" href="/api/config" download="dashboard.config.json">${navIcon('download', 12)} Download JSON</a>
         </div>
       </details>
-    </section>
+    </section>`;
 
-    <section class="card">
-      <div class="card-head"><h2 class="card-title">Appearance &amp; Backup</h2></div>
-      <div class="wallpaper-grid" style="margin-bottom:14px">
-        ${BACKDROPS.map((wp) => `
-          <button type="button" class="wp-card ${s.backdrop === wp.id ? 'active' : ''}" data-action="set-backdrop" data-id="${wp.id}">
-            <div class="wp-preview" style="${wp.url ? `background-image:url('${wp.url}')` : 'background:linear-gradient(135deg,#080B10,#151C26)'}"></div>
-            <div class="wp-name">${escapeHtml(wp.name)}</div>
-          </button>`).join('')}
+  return `
+    <div class="page-header">
+      <div><h1 class="page-title">Settings &amp; Safety</h1><p class="page-sub">Safe Mode, appearance, updates, and server backups.</p></div>
+      <div class="tabs-bar">
+        <button type="button" class="tab-btn ${tab === 'general' ? 'active' : ''}" data-action="settings-tab" data-tab="general">General &amp; Appearance</button>
+        <button type="button" class="tab-btn ${tab === 'updates' ? 'active' : ''}" data-action="settings-tab" data-tab="updates">Updates &amp; Install</button>
+        <button type="button" class="tab-btn ${tab === 'advanced' ? 'active' : ''}" data-action="settings-tab" data-tab="advanced">Nodes &amp; Backup</button>
       </div>
-      <div class="form-grid" style="margin-bottom:14px">
-        <div class="form-field"><label class="form-label" for="s-hostname">Hostname</label><div style="display:flex;gap:8px"><input id="s-hostname" class="form-input" value="${escapeHtml(s.hostname)}" /><button type="button" class="btn btn-sm" data-action="save-hostname">Save</button></div></div>
-        <div class="form-field"><label class="form-label" for="s-opacity">Backdrop Visibility (<span id="s-opacity-pct">${Math.round((s.backdropOpacity ?? 0.58) * 100)}</span>%)</label><input id="s-opacity" type="range" min="0.05" max="1.00" step="0.05" value="${s.backdropOpacity ?? 0.58}" /></div>
-        <div class="form-field"><label class="form-label" for="s-clock">Clock Format</label><select id="s-clock" class="form-select"><option value="24h" ${s.clockFormat === '24h' ? 'selected' : ''}>24-hour</option><option value="12h" ${s.clockFormat === '12h' ? 'selected' : ''}>12-hour</option></select></div>
-        <div class="form-field"><label class="form-label" for="s-search">Web Search Engine</label><select id="s-search" class="form-select">${['google', 'duckduckgo', 'brave', 'bing'].map((e) => `<option value="${e}" ${s.searchEngine === e ? 'selected' : ''}>${e[0].toUpperCase() + e.slice(1)}</option>`).join('')}</select></div>
-      </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap">
-        <a class="btn btn-primary btn-sm" href="/api/backup/export">${navIcon('download', 13)} Export JSON Backup</a>
-        <button type="button" class="btn btn-sm" data-action="import-backup-trigger">${navIcon('upload', 13)} Restore from JSON</button>
-        <input id="import-backup-input" type="file" accept=".json,application/json" style="display:none" />
-      </div>
-    </section>
+    </div>
+    ${tab === 'updates' ? updatesHtml : tab === 'advanced' ? advancedHtml : generalHtml}
   `;
 }
 
@@ -3066,9 +3261,9 @@ document.addEventListener('click', async (e) => {
     state.modal = null;
     if (navBtn.dataset.tab && state.view === 'apps') state.appsTab = navBtn.dataset.tab;
     renderAll();
-    if (state.view === 'shares' && state.sharesTab === 'vault') {
+    if (state.view === 'shares') {
       state.visitedVault = true;
-      void loadVault(state.vaultPath);
+      void loadVault(state.vaultPath, state.vaultScope);
     }
     if (state.view === 'apps' && state.dockerAvailable) {
       void loadDockerContainers();
@@ -3307,6 +3502,7 @@ document.addEventListener('click', async (e) => {
       case 'open-add-disk': state.modal = { type: 'add-disk' }; renderModal(); break;
 
       case 'storage-tab': state.storageTab = target.dataset.tab; renderView(); break;
+      case 'settings-tab': state.settingsTab = target.dataset.tab; renderView(); break;
       case 'apps-tab':
         state.appsTab = target.dataset.tab;
         state.storeDetailId = null;
@@ -3421,20 +3617,23 @@ document.addEventListener('click', async (e) => {
       }
 
       case 'shares-tab':
-        state.sharesTab = target.dataset.tab;
         state.vaultEditing = null;
-        if (state.sharesTab === 'vault') state.visitedVault = true;
+        state.visitedVault = true;
         renderView();
-        if (state.sharesTab === 'vault') void loadVault(state.vaultPath);
+        void loadVault(state.vaultPath, state.vaultScope);
         break;
       case 'browse-share':
         state.view = 'shares';
-        state.sharesTab = 'vault';
+        state.vaultScope = 'vault';
         state.visitedVault = true;
         state.vaultEditing = null;
         state.modal = null;
         renderAll();
-        await loadVault(`/${target.dataset.name}`);
+        await loadVault(`/${target.dataset.name}`, 'vault');
+        break;
+      case 'vault-scope':
+        state.vaultEditing = null;
+        await loadVault(target.dataset.path || '/', target.dataset.scope || 'vault');
         break;
       case 'open-add-share': state.modal = { type: 'add-share' }; renderModal(); break;
       case 'delete-share': {
@@ -3451,17 +3650,17 @@ document.addEventListener('click', async (e) => {
         });
         break;
       }
-      case 'vault-cd': state.vaultEditing = null; await loadVault(target.dataset.path); break;
+      case 'vault-cd': state.vaultEditing = null; await loadVault(target.dataset.path, state.vaultScope); break;
       case 'vault-view': state.vaultView = target.dataset.mode; renderView(); break;
       case 'vault-open':
-        if (target.dataset.kind === 'folder') await loadVault(target.dataset.path);
-        else { state.vaultEditing = await api.readFile(target.dataset.path); renderView(); }
+        if (target.dataset.kind === 'folder') await loadVault(target.dataset.path, state.vaultScope);
+        else { state.vaultEditing = await api.readFile(target.dataset.path, state.vaultScope); renderView(); }
         break;
       case 'vault-close-editor': state.vaultEditing = null; renderView(); break;
       case 'vault-save-editor':
         if (state.vaultEditing) {
           const content = document.getElementById('vault-editor-ta')?.value ?? '';
-          await api.writeFile(state.vaultEditing.path, content, 'utf8');
+          await api.writeFile(state.vaultEditing.path, content, 'utf8', state.vaultScope);
           state.vaultEditing.content = content;
           toast(`Saved ${state.vaultEditing.name}`);
         }
@@ -3476,8 +3675,8 @@ document.addEventListener('click', async (e) => {
             const clean = name.replace(/[\\/]+/g, '').trim();
             if (!clean) throw new Error('Please enter a valid folder name.');
             const p = state.vaultPath === '/' ? `/${clean}` : `${state.vaultPath}/${clean}`;
-            await api.createFolder(p);
-            await loadVault(state.vaultPath);
+            await api.createFolder(p, state.vaultScope);
+            await loadVault(state.vaultPath, state.vaultScope);
             toast(`Created folder ${clean}`);
           },
         });
@@ -3492,8 +3691,8 @@ document.addEventListener('click', async (e) => {
             const clean = name.replace(/[\\/]+/g, '').trim();
             if (!clean) throw new Error('Please enter a valid file name.');
             const p = state.vaultPath === '/' ? `/${clean}` : `${state.vaultPath}/${clean}`;
-            await api.writeFile(p, '', 'utf8');
-            await loadVault(state.vaultPath);
+            await api.writeFile(p, '', 'utf8', state.vaultScope);
+            await loadVault(state.vaultPath, state.vaultScope);
             toast(`Created ${clean}`);
           },
         });
@@ -3508,20 +3707,21 @@ document.addEventListener('click', async (e) => {
           onSubmit: async (next) => {
             const clean = next.replace(/[\\/]+/g, '').trim();
             if (!clean) throw new Error('Please enter a valid name.');
-            await api.renameFile(target.dataset.path, clean);
-            await loadVault(state.vaultPath);
+            await api.renameFile(target.dataset.path, clean, state.vaultScope);
+            await loadVault(state.vaultPath, state.vaultScope);
             toast(`Renamed to ${clean}`);
           },
         });
         break;
       case 'vault-delete':
         openConfirmModal({
-          title: 'Delete from Vault?',
-          message: `Permanently delete "${target.dataset.path}" from disk? This file cannot be recovered after deletion.`,
+          title: state.vaultScope === 'root' ? 'Delete from System Root (/)?' : 'Delete from Vault?',
+          message: `Permanently delete "${target.dataset.path}" from disk? This cannot be recovered after deletion.`,
           confirmLabel: 'Delete Permanently',
+          danger: true,
           onConfirm: async () => {
-            await api.deleteFile(target.dataset.path);
-            await loadVault(state.vaultPath);
+            await api.deleteFile(target.dataset.path, state.vaultScope);
+            await loadVault(state.vaultPath, state.vaultScope);
             toast('Item deleted.');
           },
         });
@@ -3626,6 +3826,36 @@ document.addEventListener('click', async (e) => {
       }
 
       case 'set-backdrop': await api.updateSettings({ backdrop: id }); await refreshState(); break;
+      case 'set-brand-badge': await api.updateSettings({ brandBadge: id }); await refreshState(); break;
+      case 'set-avatar': await api.updateSettings({ avatar: id }); await refreshState(); break;
+      case 'badge-cat': state.badgeCat = target.dataset.cat; renderView(); break;
+      case 'avatar-cat': state.avatarCat = target.dataset.cat; renderView(); break;
+      case 'backdrop-cat': state.backdropCat = target.dataset.cat; renderView(); break;
+      case 'upload-custom-avatar': document.getElementById('custom-avatar-input')?.click(); break;
+      case 'upload-custom-backdrop': document.getElementById('custom-backdrop-input')?.click(); break;
+      case 'add-avatar-url':
+      case 'add-backdrop-url': {
+        const kind = action === 'add-avatar-url' ? 'avatar' : 'backdrop';
+        openInputModal({
+          title: kind === 'avatar' ? 'Add Custom Avatar URL' : 'Add Custom Background URL',
+          label: 'Direct Image URL (https://...)',
+          placeholder: 'https://example.com/image.jpg',
+          submitLabel: 'Add & Apply',
+          onSubmit: async (url) => {
+            await api.addCustomAssetUrl(kind, kind === 'avatar' ? 'Custom Avatar' : 'Custom Wallpaper', url.trim());
+            await refreshState();
+            toast(`Custom ${kind === 'avatar' ? 'avatar' : 'background'} added.`);
+          },
+        });
+        break;
+      }
+      case 'delete-custom-asset': {
+        const kind = target.dataset.kind;
+        await api.deleteCustomAsset(kind, id);
+        await refreshState();
+        toast('Custom item removed.');
+        break;
+      }
       case 'save-hostname': {
         const h = document.getElementById('s-hostname')?.value?.trim() || 'homelab';
         await api.updateSettings({ hostname: h });
@@ -3769,6 +3999,22 @@ document.addEventListener('change', async (e) => {
     else if (t.id === 's-node-strip') { await api.updateSettings({ showNodeStrip: t.value }); await refreshState(); toast('Node strip visibility updated.'); }
     else if (t.id === 's-node-badges') { await api.updateSettings({ showNodeBadges: t.value }); await refreshState(); toast('Tile node badge visibility updated.'); }
     else if (t.id === 's-opacity') { await api.updateSettings({ backdropOpacity: Number(t.value) }); applyBackdrop(); }
+    else if (t.id === 'custom-avatar-input' || t.id === 'custom-backdrop-input') {
+      const f = t.files?.[0]; t.value = '';
+      if (!f) return;
+      const kind = t.id === 'custom-avatar-input' ? 'avatar' : 'backdrop';
+      const extMatch = (f.name || '').match(/\.(png|jpe?g|webp|gif)$/i);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.png';
+      const b64 = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+        r.onerror = () => reject(new Error('Read failed'));
+        r.readAsDataURL(f);
+      });
+      await api.uploadCustomAsset(kind, f.name, b64, ext);
+      await refreshState();
+      toast(`Uploaded custom ${kind === 'avatar' ? 'avatar' : 'background'}.`);
+    }
     else if (t.id === 'vault-upload-input') {
       const f = t.files?.[0]; t.value = '';
       if (!f) return;
@@ -3779,8 +4025,8 @@ document.addEventListener('change', async (e) => {
         r.readAsDataURL(f);
       });
       const dest = state.vaultPath === '/' ? `/${f.name}` : `${state.vaultPath}/${f.name}`;
-      await api.writeFile(dest, b64, 'base64');
-      await loadVault(state.vaultPath);
+      await api.writeFile(dest, b64, 'base64', state.vaultScope);
+      await loadVault(state.vaultPath, state.vaultScope);
       toast(`Uploaded ${f.name}`);
     } else if (t.id === 'import-backup-input') {
       const f = t.files?.[0]; t.value = '';

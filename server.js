@@ -41,32 +41,43 @@ import {
 } from './lib/dockerBridge.js';
 import { mergeDiscoveredContainers } from './lib/dockerDiscovery.js';
 import {
+  addCustomAssetUrl,
   addLog,
   applyDashboardConfig,
   computePoolStats,
+  createRootFolder,
   createSnapshot,
   createVaultFolder,
+  CUSTOM_ASSETS_DIR,
   DATA_DIR,
+  deleteCustomAsset,
+  deleteRootItem,
   deleteVaultItem,
   exportDashboardConfig,
   findNextFreePort,
   generateComposeYaml,
+  listRootDir,
   listSnapshots,
   listVaultDir,
   loadState,
   makeId,
   MERGE_POLICIES,
+  readRootFile,
   readVaultFile,
+  renameRootItem,
   renameVaultItem,
   resolveConfigFilePath,
+  resolveRootPath,
   resolveVaultPath,
   restoreSnapshot,
   sanitizeHttpUrl,
+  saveCustomAssetUpload,
   saveState,
   STORAGE_MODES,
   STORAGE_ROOT,
   syncExternalConfigIfChanged,
   writeDashboardConfigFileBestEffort,
+  writeRootFile,
   writeVaultFile,
 } from './lib/store.js';
 
@@ -1232,6 +1243,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (body.backdrop) s.settings.backdrop = String(body.backdrop).slice(0, 64);
       if (body.backdropOpacity !== undefined) s.settings.backdropOpacity = Math.max(0.05, Math.min(1.0, Number(body.backdropOpacity)));
+      if (body.brandBadge) s.settings.brandBadge = String(body.brandBadge).trim().slice(0, 48);
+      if (body.avatar) s.settings.avatar = String(body.avatar).trim().slice(0, 48);
       if (['google', 'duckduckgo', 'brave', 'bing'].includes(body.searchEngine)) s.settings.searchEngine = body.searchEngine;
       if (['12h', '24h'].includes(body.clockFormat)) s.settings.clockFormat = body.clockFormat;
       if (body.safeMode !== undefined) {
@@ -2334,17 +2347,51 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
-    // Vault Filesystem
+    // Vault & Safe-Mode-Gated System Root Filesystem
+    const assertRootScopeAllowed = () => {
+      const s = loadState();
+      if (s.settings?.safeMode !== false) {
+        sendJson(res, 403, { error: 'System Root (/) access requires Safe Mode to be OFF in Settings.' });
+        return false;
+      }
+      return true;
+    };
     if (req.method === 'GET' && pathname === '/api/files') {
       const target = reqUrl.searchParams.get('path') || '/';
+      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
+      if (scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 200, listRootDir(target));
+      }
       return sendJson(res, 200, listVaultDir(target));
     }
     if (req.method === 'GET' && pathname === '/api/files/content') {
       const target = reqUrl.searchParams.get('path') || '';
+      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
+      if (scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 200, readRootFile(target));
+      }
       return sendJson(res, 200, readVaultFile(target));
     }
     if (req.method === 'GET' && pathname === '/api/files/download') {
-      const abs = resolveVaultPath(reqUrl.searchParams.get('path') || '');
+      const target = reqUrl.searchParams.get('path') || '';
+      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
+      if (scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        const abs = resolveRootPath(target);
+        const fileData = readRootFile(abs);
+        const safeDownloadName = path.basename(abs).replace(/["\r\n;\\]/g, '_');
+        const buf = fileData.isImage
+          ? Buffer.from(String(fileData.content).split(',')[1] || '', 'base64')
+          : Buffer.from(String(fileData.content ?? ''), 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${safeDownloadName}"`,
+        });
+        return res.end(buf);
+      }
+      const abs = resolveVaultPath(target);
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
         return sendJson(res, 404, { error: 'File not found.' });
       }
@@ -2357,19 +2404,59 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && pathname === '/api/files/folder') {
       const body = await readJsonBody(req);
+      if (body.scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 201, createRootFolder(body.path));
+      }
       return sendJson(res, 201, createVaultFolder(body.path));
     }
     if (req.method === 'POST' && pathname === '/api/files/write') {
       const body = await readJsonBody(req);
+      if (body.scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 200, writeRootFile(body.path, body.content, body.encoding || 'utf8'));
+      }
       return sendJson(res, 200, writeVaultFile(body.path, body.content, body.encoding || 'utf8'));
     }
     if (req.method === 'POST' && pathname === '/api/files/rename') {
       const body = await readJsonBody(req);
+      if (body.scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 200, renameRootItem(body.oldPath, body.newName));
+      }
       return sendJson(res, 200, renameVaultItem(body.oldPath, body.newName));
     }
     if (req.method === 'DELETE' && pathname === '/api/files') {
       const target = reqUrl.searchParams.get('path') || '';
+      const scope = reqUrl.searchParams.get('scope') === 'root' ? 'root' : 'vault';
+      if (scope === 'root') {
+        if (!assertRootScopeAllowed()) return;
+        return sendJson(res, 200, deleteRootItem(target));
+      }
       return sendJson(res, 200, deleteVaultItem(target));
+    }
+
+    // Custom Avatars & Backgrounds
+    if (req.method === 'POST' && pathname === '/api/assets/upload') {
+      const body = await readJsonBody(req);
+      return sendJson(res, 201, saveCustomAssetUpload({
+        kind: body.kind,
+        name: body.name,
+        dataBase64: body.dataBase64,
+        ext: body.ext,
+      }));
+    }
+    if (req.method === 'POST' && pathname === '/api/assets/url') {
+      const body = await readJsonBody(req);
+      return sendJson(res, 201, addCustomAssetUrl({
+        kind: body.kind,
+        name: body.name,
+        url: body.url,
+      }));
+    }
+    const assetDelMatch = pathname.match(/^\/api\/assets\/(avatar|backdrop)\/([a-zA-Z0-9_-]+)$/);
+    if (req.method === 'DELETE' && assetDelMatch) {
+      return sendJson(res, 200, deleteCustomAsset({ kind: assetDelMatch[1], id: assetDelMatch[2] }));
     }
 
     // Terminal Exec
@@ -2380,6 +2467,25 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/api/')) {
       return sendJson(res, 404, { error: 'Endpoint not found.' });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/custom-assets/')) {
+      const fname = path.basename(pathname.slice('/custom-assets/'.length));
+      if (!/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif)$/.test(fname)) {
+        return sendJson(res, 404, { error: 'Not found.' });
+      }
+      const abs = path.join(CUSTOM_ASSETS_DIR, fname);
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        return sendJson(res, 404, { error: 'Not found.' });
+      }
+      const ext = path.extname(fname).toLowerCase();
+      const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : `image/${ext.slice(1)}`;
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=86400',
+      });
+      return fs.createReadStream(abs).pipe(res);
     }
 
     // Auth-gated Real Ubuntu Terminal (ttyd HTTP proxy)
