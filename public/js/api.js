@@ -115,4 +115,20 @@ export const api = {
   uploadCustomAsset: (kind, name, dataBase64, ext) => request('/api/assets/upload', { method: 'POST', body: JSON.stringify({ kind, name, dataBase64, ext }) }),
   addCustomAssetUrl: (kind, name, url) => request('/api/assets/url', { method: 'POST', body: JSON.stringify({ kind, name, url }) }),
   deleteCustomAsset: (kind, id) => request(`/api/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Home Assistant & Docker Stacks Integration
+  haOverview: () => request('/api/ha/overview'),
+  haGetToken: () => request('/api/ha/token'),
+  haRotateToken: () => request('/api/ha/token/rotate', { method: 'POST' }),
+  haUpdateConfig: (body) => request('/api/ha/config', { method: 'PATCH', body: JSON.stringify(body) }),
+  haTestConnection: (body) => request('/api/ha/test', { method: 'POST', body: JSON.stringify(body || {}) }),
+  haMqttSync: () => request('/api/ha/mqtt/sync', { method: 'POST' }),
+  haEntities: () => request('/api/ha/entities'),
+  haCallService: (domain, service, serviceData = {}) => request('/api/ha/service', { method: 'POST', body: JSON.stringify({ domain, service, serviceData }) }),
+  haNotifyTest: () => request('/api/ha/notify/test', { method: 'POST' }),
+  haGenerateYaml: (kind) => request(`/api/ha/generate/${encodeURIComponent(kind)}`),
+  haInstallCustomComponent: (targetConfigDir) => request('/api/ha/install-custom-component', { method: 'POST', body: JSON.stringify({ targetConfigDir }) }),
+  haDeployStack: () => request('/api/ha/deploy-stack', { method: 'POST' }),
+  haStackAction: (slug, action, force = false) => request(`/api/ha/stacks/${encodeURIComponent(slug)}/action`, { method: 'POST', body: JSON.stringify({ action, force }) }),
+  haSetMode: (mode) => request('/api/ha/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
 };

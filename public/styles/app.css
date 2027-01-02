@@ -364,7 +364,8 @@
 .pill.orange { background: var(--array-orange-soft); color: #FDBA74; }
 .pill.sky { background: var(--sky-soft); color: #7DD3FC; }
 .pill.warn { background: var(--amber-soft); color: #FCD34D; }
-.pill.bad { background: var(--coral-soft); color: #FCA5A5; }
+.pill.bad,
+.pill.danger { background: var(--coral-soft); color: #FCA5A5; }
 
 /* View Container */
 .hl-content {
@@ -2773,6 +2774,163 @@
   font-size: 9.5px;
   color: var(--text-muted);
 }
+
+/* Home Assistant & Docker Stacks Hub */
+.ha-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.ha-modes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.ha-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  text-align: left;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+}
+
+.ha-mode-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-card-hover);
+  transform: translateY(-1px);
+}
+
+.ha-mode-card.active {
+  border-color: var(--sky);
+  background: rgba(14, 165, 233, 0.14);
+}
+
+.ha-mode-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.ha-mode-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: auto;
+}
+
+.ha-stacks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+
+.ha-stack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.ha-stack-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ha-stack-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.ha-stack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ha-ct-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ha-yaml-box {
+  margin: 0;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(5, 8, 14, 0.72);
+  color: #dbeafe;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 460px;
+  white-space: pre;
+}
+
+.ha-alert-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ha-alert-row.critical {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.ha-entities-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 10px;
+}
+
+.ha-entity-card {
+  display: flex;
+  flex-direction: column;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-inset);
+}
+
+.ha-entity-card.is-on {
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.ha-pin-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 
 
 

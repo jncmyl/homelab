@@ -26,9 +26,11 @@ import {
 
 const execFileAsync = promisify(execFile);
 import {
+  controlComposeStack,
   controlHostContainer,
   deployComposeStack,
   detectDocker,
+  getContainerStatsSnapshot,
   getDockerStatus,
   getHostContainerLogs,
   inspectHostDisks,
@@ -40,6 +42,19 @@ import {
   validateSafeComposeYaml,
 } from './lib/dockerBridge.js';
 import { mergeDiscoveredContainers } from './lib/dockerDiscovery.js';
+import {
+  buildDockerStacks,
+  DEFAULT_POWER_MODES,
+  evaluateHealthAlerts,
+  planPowerModeTransition,
+} from './lib/dockerStacks.js';
+import {
+  createHaMqttController,
+  createHaWatchdog,
+  loadHaSecrets,
+  normalizeHaConfig,
+  sendHaNotification,
+} from './lib/haBridge.js';
 import { startAgentServer } from './lib/agent.js';
 import {
   addLog,
@@ -60,6 +75,7 @@ import {
   writeDashboardConfigFileBestEffort,
 } from './lib/store.js';
 import { handleCustomAssetStatic, handleFileAndAssetRoutes } from './routes/files.js';
+import { handleHaAdminRoutes, handleHaBridgeRoutes } from './routes/homeassistant.js';
 import { handleNodeAndConfigRoutes } from './routes/nodes.js';
 import { handleSystemAndSettingsRoutes } from './routes/system.js';
 
@@ -482,6 +498,267 @@ async function computeDockerDiscovery(s, { force = false } = {}) {
     dockerStatus,
     safeMode: s?.settings?.safeMode !== false,
   });
+}
+
+function getHaModes(haConfig) {
+  const map = { ...DEFAULT_POWER_MODES };
+  for (const m of Array.isArray(haConfig?.customModes) ? haConfig.customModes : []) {
+    if (m && m.id) map[m.id] = m;
+  }
+  return Object.values(map);
+}
+
+async function getHaSummary(hostOrigin = '') {
+  const s = loadState();
+  const haConfig = normalizeHaConfig(s.haIntegration);
+  const discovery = await computeDockerDiscovery(s);
+  const containerStats = discovery.mode === 'live' ? await getContainerStatsSnapshot() : {};
+  if (!latestMetrics || Date.now() - latestMetrics.timestamp > 4000) sampleMetrics();
+  const m = latestMetrics || {};
+  const stacks = buildDockerStacks({
+    discovery,
+    state: s,
+    containerStats,
+    haConfig,
+    hostOrigin,
+  });
+  const alerts = evaluateHealthAlerts({ stacks, metrics: m, state: s, haConfig });
+  const runningStacks = stacks.filter((st) => st.runningCount > 0).length;
+  const runningContainers = stacks.reduce((sum, st) => sum + (Number(st.runningCount) || 0), 0);
+  const totalContainers = stacks.reduce((sum, st) => sum + (Number(st.totalCount) || 0), 0);
+  const unhealthyStacks = stacks.filter((st) => st.unhealthyCount > 0 || st.state === 'degraded').length;
+
+  return {
+    ok: true,
+    timestamp: Date.now(),
+    mode: discovery.mode,
+    activeMode: haConfig.activeMode || 'normal',
+    modes: getHaModes(haConfig),
+    config: haConfig,
+    host: {
+      hostname: s.settings?.hostname || os.hostname(),
+      version: APP_VERSION,
+      cpuPercent: Math.round((Number(m.cpuPercent) || 0) * 10) / 10,
+      cpuTempC: Math.round((Number(m.cpuTempC) || 0) * 10) / 10,
+      memoryPercent: Math.round((Number(m.memory?.percent) || 0) * 10) / 10,
+      diskPercent: Math.round((Number(m.disk?.percent) || 0) * 10) / 10,
+      uptimeSec: Number(m.uptimeSec) || Math.floor(os.uptime()),
+      arrayStatus: s.array?.status || 'started',
+      safeMode: s.settings?.safeMode !== false,
+      allowStackControl: Boolean(haConfig.allowStackControl),
+    },
+    counts: {
+      totalStacks: stacks.length,
+      runningStacks,
+      stoppedStacks: Math.max(0, stacks.length - runningStacks),
+      unhealthyStacks,
+      runningContainers,
+      totalContainers,
+    },
+    alerts,
+    stacks,
+  };
+}
+
+let haMqttController = null;
+let haWatchdog = null;
+
+function notifyHaMqttRefresh() {
+  if (!haMqttController) return;
+  const st = haMqttController.getStatus();
+  if (!st.connected) return;
+  getHaSummary().then((summary) => haMqttController.publishDiscoveryAndState(summary)).catch(() => {});
+}
+
+async function executeHaStackAction(slugRaw, actionRaw, { source = 'ui', force = false, fromBridge = false } = {}) {
+  const action = String(actionRaw || '').trim().toLowerCase();
+  if (!['start', 'stop', 'restart', 'update'].includes(action)) {
+    return { ok: false, status: 400, error: 'Action must be start, stop, restart, or update.' };
+  }
+  const s = loadState();
+  const haConfig = normalizeHaConfig(s.haIntegration);
+  if ((fromBridge || source === 'mqtt') && !haConfig.allowStackControl) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Home Assistant stack control is disabled. Enable "Allow HA Stack Control" in HomeLab → Home Assistant → Bridge Setup.',
+    };
+  }
+  const summary = await getHaSummary();
+  const targetSlug = String(slugRaw || '').trim().toLowerCase();
+  const stack = summary.stacks.find((st) => st.slug === targetSlug || st.entitySlug === targetSlug);
+  if (!stack) {
+    return { ok: false, status: 404, error: `Docker stack "${slugRaw}" not found.` };
+  }
+  if (stack.protected && action === 'stop' && !force) {
+    return {
+      ok: false,
+      status: 403,
+      protected: true,
+      error: `Stack "${stack.name}" is protected from remote stop to prevent lockout.`,
+    };
+  }
+
+  await detectDocker();
+  const canRunLive = isDockerCliAvailable() && !process.env.K_SERVICE && stack.source !== 'config';
+  if (canRunLive && s.settings?.safeMode !== false) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Safe Mode is ON: turn off Safe Mode in Settings to allow live Docker mutations from Home Assistant.',
+    };
+  }
+
+  if (canRunLive) {
+    const out = await controlComposeStack(
+      {
+        slug: stack.slug,
+        composeProject: stack.composeProject,
+        composeFile: stack.composeFile,
+        containerNames: stack.containers.map((c) => c.name),
+      },
+      action,
+      STORAGE_ROOT
+    );
+    if (!out.ok) {
+      addLog('warning', 'ha-bridge', `Stack "${stack.name}" (${action}) failed via ${source}: ${out.error}`);
+      saveState(s);
+      return { ok: false, status: 500, error: out.error || 'Stack action failed.' };
+    }
+    addLog('success', 'ha-bridge', `Stack "${stack.name}" -> ${action} (${out.mode}) via ${source}.`);
+    saveState(s);
+    notifyHaMqttRefresh();
+    return { ok: true, slug: stack.slug, action, mode: out.mode, output: out.output || '' };
+  }
+
+  // Managed app / preview simulation fallback
+  const matchedApps = (s.installedApps || []).filter((a) => {
+    const aSlug = String(a.stackSlug || a.containerName || a.name || a.id)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return aSlug === stack.slug || stack.containers.some((c) => c.name === a.containerName || c.name === aSlug);
+  });
+  for (const app of matchedApps) {
+    app.status = action === 'stop' ? 'stopped' : 'running';
+    app.updatedAt = Date.now();
+  }
+  addLog('info', 'ha-bridge', `Stack "${stack.name}" -> ${action} (managed state) via ${source}.`);
+  saveState(s);
+  notifyHaMqttRefresh();
+  return { ok: true, slug: stack.slug, action, mode: 'managed', simulated: !isDockerCliAvailable() };
+}
+
+async function executeHaContainerAction(nameRaw, actionRaw, { source = 'ui', fromBridge = false } = {}) {
+  const action = String(actionRaw || '').trim().toLowerCase();
+  if (!['start', 'stop', 'restart'].includes(action)) {
+    return { ok: false, status: 400, error: 'Action must be start, stop, or restart.' };
+  }
+  const s = loadState();
+  const haConfig = normalizeHaConfig(s.haIntegration);
+  if ((fromBridge || source === 'mqtt') && !haConfig.allowStackControl) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Home Assistant stack control is disabled. Enable "Allow HA Stack Control" in HomeLab → Home Assistant → Bridge Setup.',
+    };
+  }
+  const name = String(nameRaw || '').trim();
+  if (/^(homelab|home[-_]?assistant|hass|mosquitto)$/i.test(name) && action === 'stop') {
+    return { ok: false, status: 403, error: `Container "${name}" is protected from remote stop.` };
+  }
+  await detectDocker();
+  if (!isDockerCliAvailable()) {
+    return { ok: false, status: 403, error: 'Docker CLI is not available (read-only discovery mode).' };
+  }
+  if (s.settings?.safeMode !== false) {
+    return { ok: false, status: 403, error: 'Safe Mode is ON: turn off Safe Mode in Settings to allow live container actions.' };
+  }
+  const out = await controlHostContainer(name, action);
+  if (!out.ok) {
+    return { ok: false, status: 400, error: out.error || 'Container action failed.' };
+  }
+  addLog('info', 'ha-bridge', `Container "${name}" -> ${action} via ${source}.`);
+  saveState(s);
+  notifyHaMqttRefresh();
+  return { ok: true, name, action, output: out.output || '' };
+}
+
+async function applyHaPowerMode(modeIdRaw, { source = 'ui', fromBridge = false } = {}) {
+  const s = loadState();
+  const haConfig = normalizeHaConfig(s.haIntegration);
+  if ((fromBridge || source === 'mqtt') && !haConfig.allowStackControl) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Home Assistant stack control is disabled. Enable "Allow HA Stack Control" in HomeLab → Home Assistant → Bridge Setup.',
+    };
+  }
+  const summary = await getHaSummary();
+  const modes = getHaModes(haConfig);
+  const plan = planPowerModeTransition({ stacks: summary.stacks, modeId: modeIdRaw, modes });
+  const results = { started: [], stopped: [], failed: [], skippedProtected: plan.skippedProtected.map((st) => st.slug) };
+
+  for (const st of plan.toStop) {
+    const r = await executeHaStackAction(st.slug, 'stop', { source, fromBridge: false });
+    if (r.ok) results.stopped.push(st.slug);
+    else results.failed.push({ slug: st.slug, action: 'stop', error: r.error });
+  }
+  for (const st of plan.toStart) {
+    const r = await executeHaStackAction(st.slug, 'start', { source, fromBridge: false });
+    if (r.ok) results.started.push(st.slug);
+    else results.failed.push({ slug: st.slug, action: 'start', error: r.error });
+  }
+
+  const latestState = loadState();
+  latestState.haIntegration = normalizeHaConfig({ ...latestState.haIntegration, activeMode: plan.mode.id });
+  addLog('success', 'ha-mode', `Switched Power Mode to "${plan.mode.name}" (started ${results.started.length}, paused ${results.stopped.length}).`);
+  saveState(latestState);
+  notifyHaMqttRefresh();
+
+  return {
+    ok: true,
+    activeMode: plan.mode.id,
+    mode: plan.mode,
+    ...results,
+  };
+}
+
+if (!process.argv.includes('--agent') && process.env.HOMELAB_AGENT_MODE !== '1') {
+  haMqttController = createHaMqttController({
+    dataDir: DATA_DIR,
+    getSummary: () => getHaSummary(),
+    onStackAction: (slug, action, opts) => executeHaStackAction(slug, action, opts),
+    onContainerAction: (name, action, opts) => executeHaContainerAction(name, action, opts),
+    onModeChange: (mode, opts) => applyHaPowerMode(mode, opts),
+    addLog,
+  });
+
+  haWatchdog = createHaWatchdog({
+    getSummary: () => getHaSummary(),
+    executeStackAction: (slug, action, opts) => executeHaStackAction(slug, action, opts),
+    sendAlert: async ({ title, message, data }) => {
+      const s = loadState();
+      const cfg = normalizeHaConfig(s.haIntegration);
+      const sec = loadHaSecrets(DATA_DIR);
+      if (!cfg.haUrl || !sec.haToken) return;
+      await sendHaNotification({
+        haUrl: cfg.haUrl,
+        haToken: sec.haToken,
+        notifyService: cfg.notifyService,
+        title,
+        message,
+        data,
+      });
+    },
+    addLog,
+  });
+  haWatchdog.start(30000);
+
+  const bootState = loadState();
+  if (bootState.haIntegration?.mqtt?.enabled && !process.env.K_SERVICE) {
+    haMqttController.syncConfig(bootState.haIntegration, loadHaSecrets(DATA_DIR));
+  }
 }
 
 let parityTimer = null;
@@ -1125,6 +1402,20 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // Home Assistant Bridge API (Bearer-token OR session auth; stays after CSRF/Origin/415 checks)
+    if (await handleHaBridgeRoutes({
+      req,
+      res,
+      pathname,
+      sendJson,
+      readJsonBody,
+      requestOrigin,
+      getHaSummary,
+      executeHaStackAction,
+      executeHaContainerAction,
+      applyHaPowerMode,
+    })) return;
+
     // Auth gate for all remaining /api/* endpoints when local auth is enabled
     if (pathname.startsWith('/api/') && isAuthEnabled()) {
       const session = getSessionFromRequest(req);
@@ -1155,6 +1446,27 @@ const server = http.createServer(async (req, res) => {
 
     // Cluster Nodes & Portable Declarative Config (routes/nodes.js)
     if (await handleNodeAndConfigRoutes({ req, res, pathname, sendJson, readJsonBody })) return;
+
+    // Home Assistant Admin Hub API (routes/homeassistant.js)
+    if (await handleHaAdminRoutes({
+      req,
+      res,
+      pathname,
+      reqUrl,
+      sendJson,
+      readJsonBody,
+      requestOrigin,
+      appRoot: __dirname,
+      getHaSummary,
+      computeDockerDiscovery,
+      executeHaStackAction,
+      applyHaPowerMode,
+      haMqttController,
+      haWatchdog,
+      deployComposeStack,
+      isDockerCliAvailable,
+      isComposeAvailable,
+    })) return;
 
     // Storage Mode Switching (Parity / MergerFS / Mirror / JBOD / Stripe)
     if (req.method === 'PATCH' && pathname === '/api/storage/mode') {

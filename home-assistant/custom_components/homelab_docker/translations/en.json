@@ -1,0 +1,32 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to HomeLab Docker Stacks",
+        "description": "Enter your Standalone Dockge Bridge URL (http://<server-ip>:8129) or HomeLab URL (http://<server-ip>:8080) and its Bridge Bearer Token.",
+        "data": {
+          "url": "Bridge Base URL",
+          "token": "Bridge Bearer Token",
+          "scan_interval": "Polling interval (seconds)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach HomeLab bridge API at this URL.",
+      "invalid_auth": "HomeLab rejected the Bridge Bearer token."
+    },
+    "abort": {
+      "already_configured": "This HomeLab server is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "HomeLab Polling Options",
+        "data": {
+          "scan_interval": "Polling interval (seconds)"
+        }
+      }
+    }
+  }
+}

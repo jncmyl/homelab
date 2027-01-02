@@ -1,9 +1,10 @@
 {
   "product": "HomeLab",
-  "version": "1.6.0",
-  "publishedAt": "2027-01-01T20:26:43.185Z",
+  "version": "1.7.0",
+  "publishedAt": "2027-01-02T00:35:25.169Z",
   "tarballUrl": "/releases/homelab.tar.gz",
-  "sha256": "1bbf0974b223368d18a024741b45bb71b6a4a28aa3aed5b9bfb12b52907266f5",
-  "sizeBytes": 1315306,
-  "notes": "v1.6.0: Optimized WebP icons & wallpapers (~90% smaller assets), modularized ES-module backend & frontend, server-side SSRF-safe custom URL caching with magic-byte checks, audited System Root guardrails & binary streaming, Safe Mode password re-auth, Glass Opacity & High-Contrast presets, real-vs-demo state separation, read-only --agent multi-node metrics, 48 consolidated catalog apps, and zero-dependency npm test CI."
+  "sha256": "c66753a5ab0f2aced5b7eda876e7aa27d72d36f25824112c223c735e4b87618e",
+  "sizeBytes": 1383460,
+  "standaloneSizeBytes": 28857,
+  "notes": "v1.7.0: Full HomeLab <-> Home Assistant Docker Stacks Integration — native zero-YAML HA custom component (homelab_docker), stack-level Compose bridge & Power/Scene Modes, zero-dependency MQTT 3.1.1 auto-discovery client, self-healing container watchdog & alerts, live Lovelace/Automations/Package/Compose generators, 2-way smart home control panel, and 1-click local install."
 }

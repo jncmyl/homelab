@@ -34,6 +34,7 @@ import {
   overviewHtml as renderOverviewView,
 } from './views/overview.js';
 import { settingsViewHtml as renderSettingsView } from './views/settings.js';
+import { homeassistantViewHtml as renderHomeAssistantView } from './views/homeassistant.js';
 
 const state = {
   auth: { checked: false, authRequired: false, needsSetup: false, authenticated: false, username: null, previewMode: false },
@@ -143,6 +144,16 @@ const state = {
     { text: 'HomeLab OS Shell — connected to local console.', tone: 'success' },
     { text: 'Type "help" or click any quick command chip above. Safe Mode protects against accidental deletes.', tone: 'muted' },
   ],
+
+  haTab: 'stacks',
+  haOverview: null,
+  haEntities: [],
+  haEntitiesDemo: false,
+  haEntityDomain: 'all',
+  haStackFilter: '',
+  haYamlKind: 'lovelace',
+  haYamlCache: {},
+  haRevealedToken: '',
 
   showNotifs: false,
   modal: null,
@@ -358,6 +369,46 @@ async function loadDockerContainers(force = false) {
     state.dockerLoading = false;
     if (state.view === 'apps' || state.view === 'overview') renderView();
   }
+}
+
+async function loadHaOverview(rerender = true) {
+  if (state.auth.authRequired && !state.auth.authenticated) return;
+  try {
+    state.haOverview = await api.haOverview();
+    if (state.haOverview?.hasHaToken && state.haOverview?.config?.haUrl && state.haEntities.length === 0) {
+      void loadHaEntities(false);
+    }
+  } catch {
+    // Ignore transient errors
+  }
+  if (rerender && (state.view === 'homeassistant' || state.view === 'overview')) {
+    renderRail();
+    renderView();
+  }
+}
+
+async function loadHaEntities(rerender = true) {
+  if (state.auth.authRequired && !state.auth.authenticated) return;
+  try {
+    const res = await api.haEntities();
+    state.haEntities = Array.isArray(res.entities) ? res.entities : [];
+    state.haEntitiesDemo = Boolean(res.demo);
+  } catch {
+    state.haEntities = [];
+  }
+  if (rerender && (state.view === 'homeassistant' || state.view === 'overview')) renderView();
+}
+
+async function loadHaYaml(kind = state.haYamlKind || 'lovelace') {
+  if (state.auth.authRequired && !state.auth.authenticated) return;
+  state.haYamlKind = kind;
+  try {
+    const res = await api.haGenerateYaml(kind);
+    state.haYamlCache = { ...state.haYamlCache, [kind]: res.yaml || '' };
+  } catch (err) {
+    state.haYamlCache = { ...state.haYamlCache, [kind]: `# Error generating YAML: ${err.message}` };
+  }
+  if (state.view === 'homeassistant' && state.haTab === 'yaml') renderView();
 }
 
 function updateBreakdowns() {
@@ -599,6 +650,7 @@ function renderRail() {
     { sec: 'Workspace' },
     { id: 'overview', label: 'Overview', icon: 'overview' },
     { id: 'apps', label: 'Apps', icon: 'apps', badge: `${runningApps}/${state.installedApps.length}` },
+    { id: 'homeassistant', label: 'Home Assistant', icon: 'homeassistant', badge: state.haOverview?.counts ? `${state.haOverview.counts.runningStacks}/${state.haOverview.counts.totalStacks}` : undefined },
     { sec: 'Storage' },
     { id: 'array', label: 'Storage', icon: 'array', badge: state.array.status === 'started' ? modeInfo.shortBadge : 'OFF' },
     { id: 'shares', label: 'File Explorer', icon: 'shares', badge: String(state.shares.length) },
@@ -743,6 +795,9 @@ function renderView() {
       applyAppsDensity(state.installedApps.length + getOverviewHostContainers().length + 3);
       break;
     case 'apps': el.innerHTML = appsViewHtml(); break;
+    case 'homeassistant':
+      el.innerHTML = renderHomeAssistantView({ state });
+      break;
     case 'array': el.innerHTML = arrayViewHtml(); break;
     case 'shares': el.innerHTML = sharesViewHtml(); break;
     case 'vms': el.innerHTML = vmsViewHtml(); break;
@@ -991,6 +1046,7 @@ function appsViewHtml() {
           <input id="docker-search-input" type="search" class="form-input" style="max-width:300px" placeholder="Filter host containers..." value="${escapeHtml(state.dockerSearch)}" />
           <div style="display:flex;align-items:center;gap:8px">
             <span class="pill ok">${hostFiltered.filter((c) => c.state === 'running').length}/${hostFiltered.length} running</span>
+            <button type="button" class="btn btn-sm" data-nav="homeassistant">${navIcon('homeassistant', 12)} HA Stacks</button>
             <button type="button" class="btn btn-sm" data-action="refresh-docker" ${state.dockerLoading ? 'disabled' : ''}>${navIcon('refresh', 13)} ${state.dockerLoading ? 'Refreshing...' : 'Refresh'}</button>
           </div>
         </div>
@@ -1699,6 +1755,11 @@ document.addEventListener('click', async (e) => {
     if (state.view === 'apps' && state.dockerAvailable) {
       void loadDockerContainers();
     }
+    if (state.view === 'homeassistant') {
+      void loadHaOverview(true);
+      void loadHaEntities(true);
+      if (state.haTab === 'yaml') void loadHaYaml(state.haYamlKind);
+    }
     if (state.view === 'array') {
       api.getHostDisks().then((r) => { state.hostDisks = r.devices || []; if (state.view === 'array') renderView(); }).catch(() => {});
     }
@@ -2406,6 +2467,173 @@ document.addEventListener('click', async (e) => {
         });
         break;
       }
+      case 'ha-tab': {
+        state.haTab = target.dataset.tab || 'stacks';
+        renderView();
+        if (state.haTab === 'yaml' && !state.haYamlCache[state.haYamlKind]) {
+          void loadHaYaml(state.haYamlKind);
+        } else if (state.haTab === 'control' && state.haEntities.length === 0) {
+          void loadHaEntities(true);
+        }
+        break;
+      }
+      case 'ha-refresh':
+        await loadHaOverview(true);
+        toast('Home Assistant stacks & telemetry refreshed.');
+        break;
+      case 'ha-set-mode': {
+        const mode = target.dataset.mode || 'normal';
+        const res = await api.haSetMode(mode);
+        await Promise.all([refreshState(false), loadHaOverview(true)]);
+        toast(`Power Mode: ${res.mode?.name || mode} (${res.started?.length || 0} started, ${res.stopped?.length || 0} paused).`);
+        break;
+      }
+      case 'ha-stack-action': {
+        const slug = target.dataset.slug || '';
+        const cmd = target.dataset.cmd || 'restart';
+        const isProt = target.dataset.protected === '1';
+        if (isProt && cmd === 'stop') {
+          openConfirmModal({
+            title: `Stop protected stack "${slug}"?`,
+            message: 'This stack is marked protected to prevent remote lockout (e.g. HomeLab, Home Assistant, or Mosquitto). Stop anyway?',
+            confirmLabel: 'Stop Anyway',
+            danger: true,
+            onConfirm: async () => {
+              await api.haStackAction(slug, cmd, true);
+              await Promise.all([refreshState(false), loadHaOverview(true)]);
+              toast(`Stack "${slug}" -> ${cmd}.`);
+            },
+          });
+          break;
+        }
+        const res = await api.haStackAction(slug, cmd, false);
+        await Promise.all([refreshState(false), loadHaOverview(true)]);
+        toast(res.simulated ? `Stack "${slug}" -> ${cmd} (managed state).` : `Stack "${slug}" -> ${cmd}.`);
+        break;
+      }
+      case 'ha-toggle-protect': {
+        const slug = target.dataset.slug || '';
+        const curProtected = Array.isArray(state.haOverview?.config?.protectedStacks)
+          ? [...state.haOverview.config.protectedStacks]
+          : [];
+        const isInList = curProtected.includes(slug);
+        const nextProtected = isInList ? curProtected.filter((x) => x !== slug) : [...curProtected, slug];
+        await api.haUpdateConfig({ protectedStacks: nextProtected });
+        await loadHaOverview(true);
+        toast(isInList ? `Removed explicit protection from "${slug}".` : `Protected "${slug}" from remote stop.`);
+        break;
+      }
+      case 'ha-reveal-token': {
+        if (state.haRevealedToken) {
+          state.haRevealedToken = '';
+        } else {
+          const res = await api.haGetToken();
+          state.haRevealedToken = res.token || '';
+        }
+        renderView();
+        break;
+      }
+      case 'ha-copy-token': {
+        const tok = state.haRevealedToken || (await api.haGetToken()).token;
+        await navigator.clipboard?.writeText(tok);
+        toast('Home Assistant Bridge token copied to clipboard!');
+        break;
+      }
+      case 'ha-rotate-token': {
+        openConfirmModal({
+          title: 'Rotate Home Assistant Bridge Token?',
+          message: 'Existing Home Assistant integrations and YAML packages using the old token will stop working until updated.',
+          confirmLabel: 'Rotate Token',
+          danger: true,
+          onConfirm: async () => {
+            const res = await api.haRotateToken();
+            state.haRevealedToken = res.token || '';
+            await loadHaOverview(true);
+            toast('Bridge token rotated.');
+          },
+        });
+        break;
+      }
+      case 'ha-mqtt-sync': {
+        const res = await api.haMqttSync();
+        await loadHaOverview(true);
+        toast(res.reconnecting ? 'Reconnecting to MQTT broker...' : `Published ${res.publishedEntities || 0} entities to MQTT Discovery.`);
+        break;
+      }
+      case 'ha-deploy-stack': {
+        const res = await api.haDeployStack();
+        await Promise.all([refreshState(false), loadHaOverview(true)]);
+        toast(res.deployed ? 'Deployed Home Assistant + Mosquitto stack!' : (res.message || 'Home Assistant stack added to HomeLab.'));
+        break;
+      }
+      case 'ha-yaml-kind': {
+        const kind = target.dataset.kind || 'lovelace';
+        state.haYamlKind = kind;
+        renderView();
+        await loadHaYaml(kind);
+        break;
+      }
+      case 'ha-reload-yaml':
+        await loadHaYaml(state.haYamlKind || 'lovelace');
+        toast('Regenerated YAML from live stacks.');
+        break;
+      case 'ha-copy-yaml': {
+        const txt = state.haYamlCache[state.haYamlKind || 'lovelace'] || '';
+        await navigator.clipboard?.writeText(txt);
+        toast('Generated YAML copied to clipboard!');
+        break;
+      }
+      case 'ha-notify-test': {
+        await api.haNotifyTest();
+        toast('Test alert sent to Home Assistant!');
+        break;
+      }
+      case 'ha-test-conn': {
+        const haUrl = document.getElementById('ha-url-input')?.value?.trim() || undefined;
+        const haToken = document.getElementById('ha-token-input')?.value?.trim() || undefined;
+        const res = await api.haTestConnection({ haUrl, haToken });
+        toast(`Connected to HA${res.version ? ` v${res.version}` : ''}${res.locationName ? ` (${res.locationName})` : ''}!`);
+        break;
+      }
+      case 'ha-refresh-entities':
+        await loadHaEntities(true);
+        toast('Smart home entities reloaded.');
+        break;
+      case 'ha-entity-domain':
+        state.haEntityDomain = target.dataset.domain || 'all';
+        renderView();
+        break;
+      case 'ha-pin-entity': {
+        const entityId = target.dataset.entity || '';
+        const curPins = Array.isArray(state.haOverview?.config?.pinnedEntities)
+          ? [...state.haOverview.config.pinnedEntities]
+          : [];
+        const nextPins = curPins.includes(entityId) ? curPins.filter((x) => x !== entityId) : [...curPins, entityId];
+        await api.haUpdateConfig({ pinnedEntities: nextPins });
+        await Promise.all([loadHaOverview(false), loadHaEntities(true)]);
+        toast(curPins.includes(entityId) ? 'Unpinned from Overview.' : 'Pinned to Overview Quick Controls.');
+        break;
+      }
+      case 'ha-entity-toggle': {
+        const entityId = target.dataset.entity || '';
+        const domain = target.dataset.domain || 'light';
+        const isOn = ['on', 'open', 'unlocked', 'playing'].includes(String(target.dataset.state || '').toLowerCase());
+        const service = domain === 'lock' ? (isOn ? 'lock' : 'unlock') : domain === 'cover' ? (isOn ? 'close_cover' : 'open_cover') : (isOn ? 'turn_off' : 'turn_on');
+        const res = await api.haCallService(domain, service, { entity_id: entityId });
+        if (res.simulated) toast(res.message);
+        else {
+          toast(`${entityId} -> ${service}`);
+          await loadHaEntities(true);
+        }
+        break;
+      }
+      case 'ha-entity-trigger': {
+        const entityId = target.dataset.entity || '';
+        const domain = target.dataset.domain || 'scene';
+        const res = await api.haCallService(domain, domain === 'automation' ? 'trigger' : 'turn_on', { entity_id: entityId });
+        toast(res.simulated ? res.message : `Activated ${entityId}`);
+        break;
+      }
       case 'import-backup-trigger': document.getElementById('import-backup-input')?.click(); break;
     }
   } catch (err) {
@@ -2446,6 +2674,16 @@ document.addEventListener('change', async (e) => {
       await api.updateSettings({ safeMode: t.checked });
       await refreshState();
       toast(t.checked ? 'Safe Mode turned ON.' : 'Advanced Mode active.');
+    }
+    else if (t.id === 'ha-bridge-enabled') {
+      await api.haUpdateConfig({ bridgeEnabled: t.checked });
+      await loadHaOverview(true);
+      toast(t.checked ? 'Home Assistant Bridge enabled.' : 'Home Assistant Bridge paused.');
+    }
+    else if (t.id === 'ha-allow-control') {
+      await api.haUpdateConfig({ allowStackControl: t.checked });
+      await loadHaOverview(true);
+      toast(t.checked ? 'Home Assistant can now control stacks.' : 'Home Assistant Bridge set to read-only.');
     }
     else if (t.id === 'j-preset') {
       const sched = document.getElementById('j-sched');
@@ -2554,6 +2792,12 @@ document.addEventListener('input', (e) => {
       g.innerHTML = overviewAppsGridHtml();
       applyAppsDensity(state.installedApps.length + getOverviewHostContainers().length + 3);
     }
+  } else if (t.id === 'ha-stack-filter') {
+    const pos = t.selectionStart;
+    state.haStackFilter = t.value;
+    renderView();
+    const n = document.getElementById('ha-stack-filter');
+    if (n) { n.focus(); n.setSelectionRange(pos, pos); }
   }
 });
 
@@ -2716,6 +2960,69 @@ document.addEventListener('submit', async (e) => {
           renderModal();
         }
       }
+      return;
+    }
+
+    if (f.id === 'ha-install-component-form') {
+      e.preventDefault();
+      const targetConfigDir = document.getElementById('ha-config-dir')?.value?.trim() || '';
+      const res = await api.haInstallCustomComponent(targetConfigDir);
+      await loadHaOverview(true);
+      toast(`Installed homelab_docker (${res.filesCopied} files) to ${res.installedPath}. Restart Home Assistant to load it.`);
+      return;
+    }
+
+    if (f.id === 'ha-mqtt-form') {
+      e.preventDefault();
+      const mqttPasswordRaw = document.getElementById('ha-mqtt-pass')?.value || '';
+      const payload = {
+        mqtt: {
+          enabled: Boolean(document.getElementById('ha-mqtt-enabled')?.checked),
+          host: document.getElementById('ha-mqtt-host')?.value?.trim() || '127.0.0.1',
+          port: Number(document.getElementById('ha-mqtt-port')?.value) || 1883,
+          username: document.getElementById('ha-mqtt-user')?.value?.trim() || '',
+          discoveryPrefix: document.getElementById('ha-mqtt-disc')?.value?.trim() || 'homeassistant',
+          topicPrefix: document.getElementById('ha-mqtt-topic')?.value?.trim() || 'homelab',
+        },
+      };
+      if (mqttPasswordRaw) payload.mqttPassword = mqttPasswordRaw;
+      await api.haUpdateConfig(payload);
+      await loadHaOverview(true);
+      toast('MQTT Auto-Discovery settings saved.');
+      return;
+    }
+
+    if (f.id === 'ha-health-form') {
+      e.preventDefault();
+      await api.haUpdateConfig({
+        notifyService: document.getElementById('ha-notify-svc')?.value?.trim() || 'notify.persistent_notification',
+        autoHeal: {
+          enabled: Boolean(document.getElementById('ha-heal-enabled')?.checked),
+          maxRestartsPer15m: Number(document.getElementById('ha-heal-max')?.value) || 3,
+          notifyOnHeal: Boolean(document.getElementById('ha-heal-notify')?.checked),
+        },
+        alertThresholds: {
+          diskPercent: Number(document.getElementById('ha-th-disk')?.value) || 85,
+          ramPercent: Number(document.getElementById('ha-th-ram')?.value) || 90,
+          cpuTempC: Number(document.getElementById('ha-th-cpu')?.value) || 78,
+          driveTempC: Number(document.getElementById('ha-th-drive')?.value) || 50,
+          notifyOnAlerts: Boolean(document.getElementById('ha-th-notify')?.checked),
+        },
+      });
+      await loadHaOverview(true);
+      toast('Health & self-healing settings saved.');
+      return;
+    }
+
+    if (f.id === 'ha-connect-form') {
+      e.preventDefault();
+      const haUrl = document.getElementById('ha-url-input')?.value?.trim() || '';
+      const haToken = document.getElementById('ha-token-input')?.value?.trim() || '';
+      const payload = { haUrl };
+      if (haToken) payload.haToken = haToken;
+      await api.haUpdateConfig(payload);
+      await Promise.all([loadHaOverview(false), loadHaEntities(true)]);
+      toast(haUrl ? 'Home Assistant connection saved.' : 'Home Assistant URL cleared.');
       return;
     }
 
@@ -2955,6 +3262,7 @@ async function boot() {
     void pollMetrics();
     void loadBreakdown();
     void loadUpdates(false);
+    void loadHaOverview(false);
     if (state.dockerAvailable) void loadDockerContainers();
   }
 }

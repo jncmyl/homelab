@@ -4,6 +4,7 @@ import { APP_CATALOG } from '../data/catalog.js';
 import { sanitizeNodeForClient } from '../lib/agent.js';
 import { getSessionFromRequest, isAuthEnabled, verifyUserPassword } from '../lib/auth.js';
 import { inspectHostDisks, isComposeAvailable } from '../lib/dockerBridge.js';
+import { normalizeHaConfig } from '../lib/haBridge.js';
 import {
   addLog,
   clearDemoDataFromState,
@@ -202,11 +203,12 @@ export async function handleSystemAndSettingsRoutes({
     return true;
   }
 
-  // Backup Export / Import (strictly excludes auth.json / sessions.json / agentToken)
+  // Backup Export / Import (strictly excludes auth.json / sessions.json / agentToken / HA secrets)
   if (req.method === 'GET' && pathname === '/api/backup/export') {
     const s = loadState();
     const safeExport = {
       ...s,
+      haIntegration: normalizeHaConfig(s.haIntegration),
       nodes: (s.nodes || []).map((n) => {
         const { agentToken, ...rest } = n;
         return rest;
@@ -261,6 +263,7 @@ export async function handleSystemAndSettingsRoutes({
       users: Array.isArray(body.users) ? body.users : [],
       jobs: Array.isArray(body.jobs) ? body.jobs : [],
       logs: Array.isArray(body.logs) ? body.logs : [],
+      haIntegration: normalizeHaConfig(body.haIntegration || curState.haIntegration),
     };
     saveState(next);
     addLog('success', 'system', 'Restored HomeLab state from JSON backup.');

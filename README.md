@@ -13,6 +13,15 @@ No cloud account, npm package install, build step, or external database is requi
 
 ---
 
+## What's New in v1.7.0 — Home Assistant & Docker Stacks Integration
+
+- **Native Home Assistant Custom Component (`homelab_docker`):** Zero-YAML UI setup (`home-assistant/custom_components/homelab_docker/`) exposing HomeLab host sensors, per-stack devices (switch, running/problem sensors, CPU/RAM sensors, Restart & Pull/Update buttons), Power Mode `select`, and services (`stack_action`, `container_action`, `set_power_mode`, `create_snapshot`).
+- **Stack-Level Docker Compose Bridge (`/api/ha/bridge/*`):** Bearer-token authenticated REST bridge (`0600` token at `<DATA_DIR>/ha-bridge-token.json`, never exported) with opt-in **Allow HA Stack Control**, protected-stack lockout prevention, and Safe Mode guards.
+- **Zero-Dependency MQTT 3.1.1 Auto-Discovery:** Built-in pure Node.js TCP MQTT client (`lib/mqttClient.js`) that auto-publishes retained HA Discovery configs and subscribes to stack & Power Mode commands via Mosquitto.
+- **Power & Scene Modes:** One-click & HA-automated modes (**Normal**, **Eco / Sleep**, **Away**, **Movie Night**, **AI Boost**) that pause heavy stacks and wake needed ones without touching protected stacks.
+- **Self-Healing Watchdog & Alerts:** Monitors unhealthy stacks, SMART status, disk usage, RAM, and temperatures, with optional rate-limited auto-restart and HA push notifications.
+- **Live YAML Generators & 2-Way Control:** Generates ready-to-paste **Lovelace Dashboard**, **Smart Automations**, **REST Package**, and **HA + Mosquitto Compose** files directly from your live stacks—plus a 2-way **Smart Home Control** panel and pinned Overview quick controls.
+
 ## What's in v1.6.0
 
 - **48 One-Click Apps & Consolidated Categories:** Unified **Productivity & Docs** (7 apps), **AI & Automation** (2 apps), **Backups & Sync**, **Media**, **Media Automation**, **Smart Home**, **Network**, **Security**, **Cloud**, **Dev Tools**, and **Monitoring** rendered as collapsible left-to-right category cards.

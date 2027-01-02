@@ -1,0 +1,35 @@
+# Standalone Dockge -> Home Assistant Docker Stacks Bridge
+# Place alongside ha-docker-bridge.mjs and .env inside <STACKS_DIR>/ha-docker-bridge/
+# (install-existing-ha.sh configures everything automatically).
+
+services:
+  ha-docker-bridge:
+    image: node:22-alpine
+    container_name: ha-docker-bridge
+    restart: unless-stopped
+    command: ["node", "/app/ha-docker-bridge.mjs"]
+    ports:
+      - "${BRIDGE_PORT:-8129}:8129"
+    environment:
+      - PORT=8129
+      - HOST=0.0.0.0
+      - DOCKER_SOCKET_PATH=/var/run/docker.sock
+      - STACKS_DIR=/stacks
+      - DATA_DIR=/data
+      - BRIDGE_TOKEN=${BRIDGE_TOKEN:?Set BRIDGE_TOKEN in .env}
+      - ALLOW_STACK_CONTROL=${ALLOW_STACK_CONTROL:-1}
+      - AUTO_HEAL=${AUTO_HEAL:-0}
+      - PROTECTED_STACKS=${PROTECTED_STACKS:-home-assistant,homeassistant,dockge,ha-docker-bridge,mosquitto,tailscale,pihole,adguard,traefik,caddy,nginx-proxy-manager}
+      - HA_URL=${HA_URL:-}
+      - HA_TOKEN=${HA_TOKEN:-}
+      - HA_NOTIFY_SERVICE=${HA_NOTIFY_SERVICE:-notify.persistent_notification}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${STACKS_DIR:-/opt/stacks}:/stacks:ro
+      - ./ha-docker-bridge.mjs:/app/ha-docker-bridge.mjs:ro
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8129/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

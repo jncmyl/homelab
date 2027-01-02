@@ -317,5 +317,29 @@ export function overviewHtml({ state, shouldShowNodeStrip, getLauncherApps, getN
         <button type="button" class="btn btn-sm" data-nav="apps">Open App Manager →</button>
       </div>
       <div id="overview-apps-groups">${overviewAppsGridHtml({ state, shouldShowNodeStrip, getLauncherApps, getNodeById, appCardHtml })}</div>
-    </section>`;
+    </section>
+
+    ${(() => {
+      const pinnedLive = (Array.isArray(state.haEntities) ? state.haEntities : []).filter((e) => e.pinned && !e.demo);
+      if (!pinnedLive.length) return '';
+      return `
+        <section class="card">
+          <div class="cc-section-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <h2 class="card-title" style="font-size:13.5px">Home Assistant Quick Controls</h2>
+              <span class="pill ok">Connected</span>
+            </div>
+            <button type="button" class="btn btn-sm" data-nav="homeassistant">Open HA Hub →</button>
+          </div>
+          <div class="ha-pin-strip">
+            ${pinnedLive.slice(0, 8).map((ent) => {
+              const isOn = ['on', 'open', 'unlocked', 'playing'].includes(String(ent.state).toLowerCase());
+              const isTrigger = ['scene', 'script', 'automation'].includes(ent.domain);
+              return isTrigger
+                ? `<button type="button" class="btn btn-sm btn-primary" data-action="ha-entity-trigger" data-entity="${escapeHtml(ent.entity_id)}" data-domain="${escapeHtml(ent.domain)}">${escapeHtml(ent.name)}</button>`
+                : `<button type="button" class="btn btn-sm ${isOn ? 'btn-primary' : ''}" data-action="ha-entity-toggle" data-entity="${escapeHtml(ent.entity_id)}" data-domain="${escapeHtml(ent.domain)}" data-state="${escapeHtml(ent.state)}"><span class="dot ${isOn ? 'running' : 'stopped'}"></span> ${escapeHtml(ent.name)}</button>`;
+            }).join('')}
+          </div>
+        </section>`;
+    })()}`;
 }
